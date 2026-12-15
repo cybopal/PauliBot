@@ -1,0 +1,887 @@
+#!/bin/zsh
+# Package the PauliBot macOS client into a standalone .app bundle (and optional arm64/x64 DMGs).
+#
+# Usage:
+#   bin/build-app [--edition intl|cn] [--lock-official-cloud | --allow-custom-server | --enable-local-control]
+#                 [--bundle-id <id>] [--app-name <name>] [--version <ver>]
+#                 [--open] [--install] [--dmg] [--sign <identity>] [--notarize] [--notary-dir <dir>]
+#
+# Build modes (3-tier fail-safe):
+#   1. officialLocked   (--lock-official-cloud, or signed with PAULIBOT_OFFICIAL_TEAM_ID without --allow-custom-server)
+#      - Bundle ID: com.cybopal.paulibot, App: PauliBot.app
+#      - Hard-locked to official cloud endpoints, strips local control CLI & socket methods, ignores env overrides.
+#   2. customPackaged   (default for unsigned / third-party builds, or --allow-custom-server)
+#      - Default Bundle ID: com.cybopal.paulibot.custom, App: PauliBot Custom.app
+#      - Supports custom domain + TLS in Settings -> Server (with per-session confirmation), strips local control & env overrides.
+#      - Rejects com.cybopal.paulibot; rejected on CI_COMMIT_TAG with official cert or --allow-custom-server.
+#   3. devLocalControl  (--enable-local-control)
+#      - Bundle ID: com.cybopal.paulibot.dev, App: PauliBot Dev.app
+#      - Retains local control CLI/socket and env overrides for local development & E2E testing.
+#      - Strictly rejected with --sign, --notarize, --lock-official-cloud, or CI_COMMIT_TAG.
+#
+# Environment variables:
+#   PAULIBOT_EDITION                cn | intl (default: intl)
+#   PAULIBOT_VERSION                Override CFBundleShortVersionString (also --version)
+#   PAULIBOT_SCRATCH                SwiftPM scratch directory (default: dist/.cache/swiftpm-<build-mode>)
+#   PAULIBOT_CLIENT_DIR             Override Swift package directory (default: $DEFAULT_CLIENT_DIR)
+#   PAULIBOT_ENTITLEMENTS           Override Hardened Runtime entitlements plist
+#   PAULIBOT_OFFICIAL_TEAM_ID       10-char Apple Team ID that auto-locks to officialLocked unless --allow-custom-server
+#   PAULIBOT_SKIP_SELFTEST=1        Skip packaged binary verification (FORBIDDEN on officialLocked or CI_COMMIT_TAG)
+#   MAC_DEVELOPER_ID                Apple Developer ID Application signing identity (unset = local ad-hoc signing)
+#   PAULIBOT_NOTARIZE=1             Same as --notarize
+#   PAULIBOT_NOTARY_DIR             Notarization status/log directory (default: dist/notary)
+#   PAULIBOT_NOTARY_TIMEOUT         notarytool wait timeout (default: 2h)
+#   PAULIBOT_NOTARY_PROFILE         Local notarytool keychain profile (CI uses APPLE_API_KEY_*)
+#   PAULIBOT_CODESIGN_MAX_ATTEMPTS  Max retries for transient codesign --timestamp network errors (default: 5)
+#   PAULIBOT_CODESIGN_RETRY_STEP_SEC Backoff base seconds between codesign retries (default: 5)
+#   PAULIBOT_SIGN_STRICT_CLEAN=1    Require a clean git working tree
+#   PAULIBOT_INTERNAL_DRAFT=1       Mark as non-distributable internal draft (FORBIDDEN on CI_COMMIT_TAG)
+#   PAULIBOT_FROM_UPDATE=1          Suppress "old app running" hint when invoked by an update wrapper
+set -eu
+DIR=${0:A:h:h}
+DEFAULT_CLIENT_DIR="$DIR/client"
+CLIENT_DIR="${PAULIBOT_CLIENT_DIR:-$DEFAULT_CLIENT_DIR}"
+ENTITLEMENTS="${PAULIBOT_ENTITLEMENTS:-$CLIENT_DIR/packaging/PauliBot.entitlements.plist}"
+STAGE="$DIR/dist/.stage"
+CACHE="$DIR/dist/.cache"
+LOCK="$DIR/dist/.build.lock"
+# Fingerprint of the repository path (first 16 hex chars of SHA-256), stored in PauliBotProjectID so
+# local update scripts only touch bundles produced from this workspace without recording raw host paths.
+PROJECT_ID=$(print -rn -- "$DIR" | shasum -a 256 | cut -c1-16)
+
+OPEN=0
+INSTALL=0
+DMG=0
+LOCK_OFFICIAL=0
+ALLOW_CUSTOM=0
+ENABLE_LOCAL_CONTROL=0
+CUSTOM_BUNDLE_ID=""
+CUSTOM_APP_NAME=""
+VERSION_OVERRIDE="${PAULIBOT_VERSION:-}"
+INTERNAL_DRAFT=0
+[ "${PAULIBOT_INTERNAL_DRAFT:-0}" = 1 ] && INTERNAL_DRAFT=1
+EDITION="${PAULIBOT_EDITION:-intl}"
+SIGN_ID="${MAC_DEVELOPER_ID:-}"
+NOTARIZE=0
+[ "${PAULIBOT_NOTARIZE:-0}" = 1 ] && NOTARIZE=1
+NOTARY_DIR="${PAULIBOT_NOTARY_DIR:-$DIR/dist/notary}"
+NOTARY_TIMEOUT="${PAULIBOT_NOTARY_TIMEOUT:-2h}"
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --open) OPEN=1 ;;
+    --install) INSTALL=1 ;;
+    --dmg) DMG=1 ;;
+    --lock-official-cloud) LOCK_OFFICIAL=1 ;;
+    --allow-custom-server) ALLOW_CUSTOM=1 ;;
+    --enable-local-control) ENABLE_LOCAL_CONTROL=1 ;;
+    --developer)
+      echo "✗ --developer has been removed: use --enable-local-control for local dev/E2E builds, or default packaging (--allow-custom-server) for custom servers." >&2
+      exit 2
+      ;;
+    --notarize) NOTARIZE=1 ;;
+    --sign) [ $# -ge 2 ] || { echo "--sign requires a signing identity" >&2; exit 2; }; SIGN_ID=$2; shift ;;
+    --sign=*) SIGN_ID=${1#--sign=} ;;
+    --notary-dir) [ $# -ge 2 ] || { echo "--notary-dir requires a directory path" >&2; exit 2; }; NOTARY_DIR=$2; shift ;;
+    --notary-dir=*) NOTARY_DIR=${1#--notary-dir=} ;;
+    --edition) [ $# -ge 2 ] || { echo "--edition requires cn or intl" >&2; exit 2; }; EDITION=$2; shift ;;
+    --edition=*) EDITION=${1#--edition=} ;;
+    --bundle-id) [ $# -ge 2 ] || { echo "--bundle-id requires a bundle identifier" >&2; exit 2; }; CUSTOM_BUNDLE_ID=$2; shift ;;
+    --bundle-id=*) CUSTOM_BUNDLE_ID=${1#--bundle-id=} ;;
+    --app-name) [ $# -ge 2 ] || { echo "--app-name requires an application name" >&2; exit 2; }; CUSTOM_APP_NAME=$2; shift ;;
+    --app-name=*) CUSTOM_APP_NAME=${1#--app-name=} ;;
+    --version) [ $# -ge 2 ] || { echo "--version requires a version string" >&2; exit 2; }; VERSION_OVERRIDE=$2; shift ;;
+    --version=*) VERSION_OVERRIDE=${1#--version=} ;;
+    *)
+      echo "Unknown option: $1 (supported: --edition intl|cn --lock-official-cloud|--allow-custom-server|--enable-local-control --bundle-id <id> --app-name <name> --version <ver> --open --install --dmg --sign <identity> --notarize --notary-dir <dir>)" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+case $EDITION in
+  cn) EDITION_NAME="CN"; EDITION_SUFFIX="-CN" ;;
+  intl) EDITION_NAME=""; EDITION_SUFFIX="" ;;
+  *) echo "Unknown edition: $EDITION (--edition must be cn or intl)" >&2; exit 2 ;;
+esac
+
+# Normalize ad-hoc sentinel "-" before 3-tier checks
+if [ "$SIGN_ID" = "-" ]; then
+  if [ $NOTARIZE -eq 1 ]; then
+    echo "✗ Notarization cannot use ad-hoc signing (-); provide a Developer ID Application certificate." >&2
+    exit 2
+  fi
+  SIGN_ID=""
+fi
+
+SIGN_TEAM_ID=""
+if [ -n "$SIGN_ID" ]; then
+  SIGN_TEAM_ID=$(print -r -- "$SIGN_ID" | sed -nE 's/.*\(([A-Z0-9]{10})\)$/\1/p')
+fi
+IS_OFFICIAL_CERT=0
+if [ -n "$SIGN_ID" ] && [ -n "${PAULIBOT_OFFICIAL_TEAM_ID:-}" ] && [ "$SIGN_TEAM_ID" = "$PAULIBOT_OFFICIAL_TEAM_ID" ]; then
+  IS_OFFICIAL_CERT=1
+fi
+
+# ---------- 3-tier fail-safe BuildMode resolution ----------
+if [ $ENABLE_LOCAL_CONTROL -eq 1 ]; then
+  if [ -n "$SIGN_ID" ] || [ $NOTARIZE -eq 1 ] || [ $LOCK_OFFICIAL -eq 1 ] || [ $ALLOW_CUSTOM -eq 1 ] || [ -n "${CI_COMMIT_TAG:-}" ]; then
+    echo "✗ --enable-local-control is for unsigned local dev builds only and cannot be combined with --sign, --notarize, --lock-official-cloud, --allow-custom-server, or CI_COMMIT_TAG." >&2
+    exit 2
+  fi
+  if [ -n "$CUSTOM_BUNDLE_ID" ] || [ -n "$CUSTOM_APP_NAME" ]; then
+    echo "✗ --enable-local-control always uses com.cybopal.paulibot.dev / PauliBot Dev and does not accept --bundle-id or --app-name." >&2
+    exit 2
+  fi
+  BUILD_MODE="devLocalControl"
+  ID="com.cybopal.paulibot.dev"
+  NAME="PauliBot Dev"
+  FLAVOR_NAME="dev local-control"
+  FLAVOR_SUFFIX="-dev"
+  RELEASE_FLAGS=(-Xswiftc -DPAULIBOT_RELEASE_PACKAGE -Xswiftc -DPAULIBOT_ENABLE_LOCAL_CONTROL)
+elif [ $LOCK_OFFICIAL -eq 1 ] || { [ $IS_OFFICIAL_CERT -eq 1 ] && [ $ALLOW_CUSTOM -eq 0 ]; }; then
+  if [ $LOCK_OFFICIAL -eq 1 ] && [ $ALLOW_CUSTOM -eq 1 ]; then
+    echo "✗ --lock-official-cloud and --allow-custom-server are mutually exclusive." >&2
+    exit 2
+  fi
+  if [ -n "$CUSTOM_BUNDLE_ID" ] || [ -n "$CUSTOM_APP_NAME" ]; then
+    echo "✗ officialLocked always uses com.cybopal.paulibot / PauliBot and does not accept --bundle-id or --app-name." >&2
+    exit 2
+  fi
+  BUILD_MODE="officialLocked"
+  ID="com.cybopal.paulibot"
+  NAME="PauliBot"
+  FLAVOR_NAME="official locked"
+  FLAVOR_SUFFIX=""
+  RELEASE_FLAGS=(-Xswiftc -DPAULIBOT_RELEASE_PACKAGE -Xswiftc -DPAULIBOT_LOCKED_OFFICIAL_CLOUD)
+else
+  if [ -n "${CI_COMMIT_TAG:-}" ] && { [ $ALLOW_CUSTOM -eq 1 ] || [ $IS_OFFICIAL_CERT -eq 1 ]; }; then
+    echo "✗ Tag releases cannot build customPackaged via --allow-custom-server or the official certificate." >&2
+    exit 2
+  fi
+  BUILD_MODE="customPackaged"
+  ID="${CUSTOM_BUNDLE_ID:-com.cybopal.paulibot.custom}"
+  NAME="${CUSTOM_APP_NAME:-PauliBot Custom}"
+  ID_LOWER=$(print -r -- "$ID" | tr '[:upper:]' '[:lower:]')
+  if [ "$ID_LOWER" = "com.cybopal.paulibot" ] || [ "$ID_LOWER" = "com.cybopal.paulibot.dev" ]; then
+    echo "✗ customPackaged cannot reuse reserved bundle IDs (com.cybopal.paulibot / com.cybopal.paulibot.dev, case-insensitive); use com.cybopal.paulibot.custom or your own reverse-DNS identifier." >&2
+    exit 2
+  fi
+  if ! print -r -- "$ID" | grep -qE '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'; then
+    echo "✗ Invalid bundle ID: $ID" >&2
+    exit 2
+  fi
+  FLAVOR_NAME="custom server"
+  FLAVOR_SUFFIX="-custom"
+  RELEASE_FLAGS=(-Xswiftc -DPAULIBOT_RELEASE_PACKAGE)
+fi
+
+APP="$DIR/dist/$NAME.app"
+if [ -n "$CUSTOM_APP_NAME" ]; then
+  DMG_BASE="${CUSTOM_APP_NAME// /-}"
+else
+  DMG_BASE="PauliBot"
+fi
+
+DRAFT_SUFFIX=""
+INTERNAL_DRAFT_VOL=""
+if [ $INTERNAL_DRAFT -eq 1 ]; then
+  if [ -n "${CI_COMMIT_TAG:-}" ]; then
+    echo "✗ PAULIBOT_INTERNAL_DRAFT=1 is forbidden on tag releases." >&2
+    exit 2
+  fi
+  DRAFT_SUFFIX="-INTERNAL-DRAFT-DO-NOT-DISTRIBUTE"
+  INTERNAL_DRAFT_VOL="INTERNAL DRAFT"
+fi
+
+if [ -n "${PAULIBOT_SKIP_SELFTEST:-}" ]; then
+  if [ "$BUILD_MODE" = "officialLocked" ] || [ -n "${CI_COMMIT_TAG:-}" ]; then
+    echo "✗ PAULIBOT_SKIP_SELFTEST=1 is forbidden for officialLocked builds and tag releases." >&2
+    exit 2
+  fi
+fi
+
+if [ -z "${PAULIBOT_SKIP_SELFTEST:-}" ] && [ "$BUILD_MODE" != "devLocalControl" ] && ! command -v python3 >/dev/null 2>&1; then
+  echo "✗ Packaged binary verification (CLI stripping and local socket checks) requires python3; please install Python 3." >&2
+  exit 1
+fi
+
+BUILD_LABEL="$FLAVOR_NAME"
+[ -n "$EDITION_NAME" ] && BUILD_LABEL="$EDITION_NAME, $BUILD_LABEL"
+[ $INTERNAL_DRAFT -eq 1 ] && BUILD_LABEL="$BUILD_LABEL, internal draft (DO NOT DISTRIBUTE)"
+if [ -n "$SIGN_ID" ]; then
+  BUILD_LABEL="$BUILD_LABEL, signed"
+  [ $NOTARIZE -eq 1 ] && BUILD_LABEL="$BUILD_LABEL + notarized"
+fi
+
+# ---------- Signing & notarization preflight checks ----------
+if [ "${PAULIBOT_SIGN_STRICT_CLEAN:-0}" = 1 ]; then
+  if ! git -C "$DIR" rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "✗ PAULIBOT_SIGN_STRICT_CLEAN=1 requires packaging from a valid git repository." >&2
+    exit 1
+  fi
+  if [ -n "$(git -C "$DIR" status --porcelain 2>/dev/null)" ]; then
+    echo "✗ Working tree has uncommitted changes; signed releases must be built from a clean commit." >&2
+    exit 1
+  fi
+fi
+
+NOTARY_AUTH=()
+if [ $NOTARIZE -eq 1 ]; then
+  if [ -z "$SIGN_ID" ]; then
+    echo "✗ Notarization (--notarize / PAULIBOT_NOTARIZE=1) requires a signing identity (--sign or MAC_DEVELOPER_ID)." >&2
+    exit 2
+  fi
+  if [[ "$SIGN_ID" != "Developer ID Application:"* ]]; then
+    echo "✗ Apple notarization requires a Developer ID Application certificate, got: $SIGN_ID" >&2
+    exit 2
+  fi
+  if [ -n "${APPLE_API_KEY_ID:-}" ] || [ -n "${APPLE_API_KEY_ISSUER:-}" ] || [ -n "${APPLE_API_KEY_FILE:-}" ]; then
+    if [ -z "${APPLE_API_KEY_ID:-}" ] || [ -z "${APPLE_API_KEY_ISSUER:-}" ] || [ -z "${APPLE_API_KEY_FILE:-}" ]; then
+      echo "✗ Incomplete notarization API key configuration: APPLE_API_KEY_ID, APPLE_API_KEY_ISSUER, and APPLE_API_KEY_FILE must all be set." >&2
+      exit 2
+    fi
+    if [ ! -f "$APPLE_API_KEY_FILE" ]; then
+      echo "✗ Notarization private key file not found or unreadable: $APPLE_API_KEY_FILE" >&2
+      exit 1
+    fi
+    NOTARY_AUTH=(--key "$APPLE_API_KEY_FILE" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_KEY_ISSUER")
+  elif [ -n "${PAULIBOT_NOTARY_PROFILE:-}" ]; then
+    NOTARY_AUTH=(--keychain-profile "$PAULIBOT_NOTARY_PROFILE")
+  else
+    echo "✗ Notarization requires APPLE_API_KEY_ID / APPLE_API_KEY_ISSUER / APPLE_API_KEY_FILE (or local PAULIBOT_NOTARY_PROFILE)." >&2
+    exit 2
+  fi
+fi
+
+if [ -n "$SIGN_ID" ]; then
+  if [ ! -f "$ENTITLEMENTS" ]; then
+    echo "✗ Hardened Runtime entitlements plist not found: $ENTITLEMENTS" >&2
+    exit 1
+  fi
+  plutil -lint "$ENTITLEMENTS" >/dev/null
+  IDENTITIES=$(security find-identity -v -p codesigning 2>&1 || true)
+  if ! print -r -- "$IDENTITIES" | grep -Fq "\"$SIGN_ID\""; then
+    echo "✗ Signing certificate not found in keychain: $SIGN_ID" >&2
+    print -r -- "$IDENTITIES" >&2
+    exit 1
+  fi
+fi
+
+echo "Packaging: $NAME ($BUILD_LABEL, id=$ID, mode=$BUILD_MODE)" >&2
+
+# ---------- Layer B: Packaged binary runtime verification ----------
+verify_packaged_binary() {
+  local bin="$1"
+  local checked=""
+  # B1: selfcheck passes and reports expected edition, BuildMode, and draft flag
+  if ! checked=$("$bin" selfcheck 2>&1); then
+    print -r -- "$checked" >&2
+    echo "✗ Packaged binary selfcheck failed." >&2
+    return 1
+  fi
+  print -r -- "$checked" >&2
+  if [[ "$checked" != *"edition=$EDITION"* ]]; then
+    echo "✗ Packaged binary reported wrong edition (expected edition=$EDITION; Info.plist did not take effect)." >&2
+    return 1
+  fi
+  if [[ "$checked" != *"mode=$BUILD_MODE"* ]]; then
+    echo "✗ Packaged binary reported wrong build mode (expected mode=$BUILD_MODE)." >&2
+    return 1
+  fi
+  if [[ "$checked" != *"draft=$INTERNAL_DRAFT"* ]]; then
+    echo "✗ Packaged binary reported wrong internal draft flag (expected draft=$INTERNAL_DRAFT)." >&2
+    return 1
+  fi
+
+  if [ "$BUILD_MODE" = "devLocalControl" ]; then
+    return 0
+  fi
+
+  # B2: CLI stripping (5s timeout, closed stdin, must hit guard: rc==2 AND "unsupported command:" in stderr)
+  python3 - "$bin" "$BUILD_MODE" <<'PY' || return 1
+import subprocess, sys
+bin_path, mode = sys.argv[1], sys.argv[2]
+forbidden = [
+    ["device"], ["serve"], ["observe"], ["shot"], ["act"], ["auth"],
+    ["auth-probe"], ["backend-probe"], ["wire-samples"],
+    ["voice-asr"], ["voice-record"], ["voice-analyze"], ["voice-render"],
+    ["ocr-file"], ["input-source"],
+    ["ctl", "state"], ["ctl", "action", "server"],
+]
+if mode == "officialLocked":
+    forbidden += [["ctl", "status"], ["ctl", "quit"], ["ctl", "relaunch"]]
+for args in forbidden:
+    label = " ".join(args)
+    try:
+        r = subprocess.run([bin_path] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        sys.stderr.write(f"✗ Packaged binary did not reject subcommand (timed out): {label}\n")
+        sys.exit(1)
+    if r.returncode != 2 or "unsupported command:" not in r.stderr:
+        sys.stderr.write(f"✗ Packaged binary did not reject {label} via CLI guard (rc={r.returncode}, stderr={r.stderr.strip()!r})\n")
+        sys.exit(1)
+PY
+
+  # B3: All dev-only env var classes ignored (PAULIBOT_SERVER_*, PAULIBOT_TEST_CA_FILE, PAULIBOT_HOME, PAULIBOT_WORK_DIR, PAULIBOT_TEST_ENV, PAULIBOT_DEVICE_PING_MS, PAULIBOT_ALLOW_INSECURE_DEV_HTTP)
+  local tmp_env
+  tmp_env=$(mktemp -d "${TMPDIR:-/tmp}/paulibot-env-check.XXXXXX")
+  printf 'not-used\n' > "$tmp_env/ca.pem"
+  if ! PAULIBOT_SERVER_HOST=192.0.2.10 PAULIBOT_SERVER_PORT=9999 PAULIBOT_SERVER_TLS=0 \
+       PAULIBOT_TEST_CA_FILE="$tmp_env/ca.pem" PAULIBOT_HOME="$tmp_env/home" PAULIBOT_WORK_DIR="$tmp_env/work" \
+       PAULIBOT_TEST_ENV='{"TEST_FLAG":"1"}' PAULIBOT_DEVICE_PING_MS=1234 PAULIBOT_ALLOW_INSECURE_DEV_HTTP=1 \
+       "$bin" selfcheck --verify-packaged-env >&2; then
+    rm -rf "$tmp_env"
+    echo "✗ Packaged binary environment isolation check failed (--verify-packaged-env)." >&2
+    return 1
+  fi
+  rm -rf "$tmp_env"
+
+  # B4: Real cross-PID LOCAL_PEERPID check against stubbed Unix socket (bounded 5s READY wait)
+  python3 - "$bin" "$BUILD_MODE" <<'PY' || return 1
+import json, os, select, socket, subprocess, sys, tempfile
+bin_path, mode = sys.argv[1], sys.argv[2]
+tmp = tempfile.mkdtemp(prefix="pb-sock-")
+sock_path = os.path.join(tmp, "verify.sock")
+proc = subprocess.Popen([bin_path, "selfcheck", "--verify-packaged-socket", sock_path],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    rlist, _, _ = select.select([proc.stdout], [], [], 5.0)
+    if not rlist:
+        raise RuntimeError("timed out waiting for READY from packaged socket probe")
+    ready = proc.stdout.readline().strip()
+    if ready != "READY":
+        raise RuntimeError(f"probe did not become ready: {ready!r} err={proc.stderr.read()}")
+    def call(req):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(3)
+        s.connect(sock_path)
+        s.sendall((json.dumps(req) + "\n").encode())
+        line = b""
+        while not line.endswith(b"\n"):
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            line += chunk
+        s.close()
+        return json.loads(line.decode())
+    bad_reqs = [
+        {"id": 1, "method": "observe"},
+        {"id": 2, "method": "gui_action", "params": {"name": "server"}},
+        {"id": 3, "method": "gui_state"},
+    ]
+    if mode == "officialLocked":
+        bad_reqs += [
+            {"id": 4, "method": "gui_status"},
+            {"id": 5, "method": "gui_action", "params": {"name": "quit"}},
+        ]
+    for bad in bad_reqs:
+        r = call(bad)
+        if "error" not in r:
+            raise RuntimeError(f"external peer should be rejected for {bad}, got {r}")
+    ok_reqs = [{"id": 10, "method": "gui_action", "params": {"name": "show"}}]
+    if mode == "customPackaged":
+        ok_reqs.append({"id": 11, "method": "gui_status"})
+    for good in ok_reqs:
+        ok = call(good)
+        if "result" not in ok:
+            raise RuntimeError(f"external peer {good} should pass in {mode}, got {ok}")
+finally:
+    try:
+        proc.stdin.close()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=2)
+    try:
+        os.unlink(sock_path)
+    except FileNotFoundError:
+        pass
+    try:
+        os.rmdir(tmp)
+    except OSError:
+        pass
+PY
+}
+
+# ---------- Signing & notarization helpers ----------
+codesign_with_retry() {
+  local max_attempts="${PAULIBOT_CODESIGN_MAX_ATTEMPTS:-5}"
+  local step_sec="${PAULIBOT_CODESIGN_RETRY_STEP_SEC:-5}"
+  local attempt=1
+  local err rc sleep_s
+  err=$(mktemp)
+  while true; do
+    rc=0
+    codesign "$@" 2>"$err" || rc=$?
+    cat "$err" >&2
+    if [ $rc -eq 0 ]; then
+      rm -f "$err"
+      return 0
+    fi
+    if (( attempt < max_attempts )) && grep -qiE \
+      'timestamp|the network connection|connection (refused|reset|lost|timed out)|temporarily unavailable|could not connect' \
+      "$err"; then
+      sleep_s=$(( attempt * step_sec ))
+      echo "⚠ codesign attempt $attempt/$max_attempts hit transient timestamp/network error; retrying in ${sleep_s}s…" >&2
+      [ $sleep_s -gt 0 ] && sleep "$sleep_s"
+      attempt=$(( attempt + 1 ))
+      continue
+    fi
+    rm -f "$err"
+    return $rc
+  done
+}
+
+sign_app() {
+  local target="$1"
+  xattr -cr "$target"
+  if [ -z "$SIGN_ID" ]; then
+    codesign --force --sign - --identifier "$ID" --requirements "=designated => identifier \"$ID\"" "$target" >&2
+    codesign --verify --strict "$target" >&2
+  else
+    codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$target"
+    codesign --verify --strict --verbose=2 "$target/Contents/MacOS/paulibot" >&2
+    codesign --verify --deep --strict --verbose=2 "$target" >&2
+    if ! codesign -dvv "$target" 2>&1 | grep -qE 'flags=.*runtime'; then
+      echo "✗ Hardened Runtime flag not detected after signing: $target" >&2
+      exit 1
+    fi
+  fi
+}
+
+sign_dmg() {
+  local dmg="$1"
+  if [ -n "$SIGN_ID" ]; then
+    codesign_with_retry --force --timestamp --sign "$SIGN_ID" "$dmg"
+    codesign --verify --verbose=2 "$dmg" >&2
+  fi
+  hdiutil verify "$dmg" >&2
+}
+
+json_field() {
+  plutil -extract "$2" raw "$1" 2>/dev/null || true
+}
+
+write_notary_status() {
+  local out="$1" sub_id="$2" notary_status="$3" stapled="$4" artifact="$5" kind="$6"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$out" "$sub_id" "$notary_status" "$stapled" "$artifact" "$kind" "$NOTARY_TIMEOUT" <<'PY'
+import datetime, json, sys
+out, sub_id, notary_status, stapled, artifact, kind, timeout = sys.argv[1:8]
+data = {
+    "submission_id": sub_id or None,
+    "status": notary_status,
+    "stapled": stapled == "true",
+    "kind": kind,
+    "artifact_path": artifact,
+    "timeout": timeout,
+    "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+with open(out, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+PY
+  else
+    node - "$out" "$sub_id" "$notary_status" "$stapled" "$artifact" "$kind" "$NOTARY_TIMEOUT" <<'NODE'
+const fs = require("node:fs");
+const [out, subId, notaryStatus, stapled, artifact, kind, timeout] = process.argv.slice(2);
+const data = {
+  submission_id: subId || null,
+  status: notaryStatus,
+  stapled: stapled === "true",
+  kind,
+  artifact_path: artifact,
+  timeout,
+  updated_at: new Date().toISOString(),
+};
+fs.writeFileSync(out, JSON.stringify(data, null, 2) + "\n", "utf8");
+NODE
+  fi
+}
+
+notarize_submit_wait() {
+  local submit_file="$1" label="$2" target_path="$3" kind="$4"
+  mkdir -p "$NOTARY_DIR"
+  local submit_json="$NOTARY_DIR/notarization-$label-submit.json"
+  local wait_json="$NOTARY_DIR/notarization-$label-wait.json"
+  local info_json="$NOTARY_DIR/notarization-$label-info.json"
+  local log_json="$NOTARY_DIR/notarization-$label-log.json"
+  local status_json="$NOTARY_DIR/notarization-$label-status.json"
+  local id_file="$NOTARY_DIR/notarization-$label-submission-id.txt"
+
+  echo "Submitting for Apple notarization ($label): $submit_file" >&2
+  xcrun notarytool submit "$submit_file" "${NOTARY_AUTH[@]}" --output-format json > "$submit_json"
+  local sub_id
+  sub_id=$(json_field "$submit_json" id)
+  if [ -z "$sub_id" ]; then
+    echo "✗ notarytool submit did not return a submission id ($label)" >&2
+    cat "$submit_json" >&2 || true
+    return 1
+  fi
+  print -r -- "$sub_id" > "$id_file"
+  write_notary_status "$status_json" "$sub_id" "In Progress" "false" "$target_path" "$kind"
+
+  echo "Waiting for Apple notarization ($label, submission_id=$sub_id, timeout=$NOTARY_TIMEOUT)…" >&2
+  local wait_rc=0
+  xcrun notarytool wait "$sub_id" "${NOTARY_AUTH[@]}" --timeout "$NOTARY_TIMEOUT" --output-format json > "$wait_json" || wait_rc=$?
+
+  local notary_status=""
+  if [ $wait_rc -eq 0 ]; then
+    notary_status=$(json_field "$wait_json" status)
+  elif xcrun notarytool info "$sub_id" "${NOTARY_AUTH[@]}" --output-format json > "$info_json"; then
+    notary_status=$(json_field "$info_json" status)
+  else
+    notary_status="Unknown"
+  fi
+
+  case "$notary_status" in
+    Accepted)
+      write_notary_status "$status_json" "$sub_id" "Accepted" "false" "$target_path" "$kind"
+      return 0
+      ;;
+    "In Progress")
+      write_notary_status "$status_json" "$sub_id" "$notary_status" "false" "$target_path" "$kind"
+      echo "✗ Notarization did not finish within $NOTARY_TIMEOUT ($label, submission_id=$sub_id); metadata and artifacts preserved in $NOTARY_DIR" >&2
+      return 75
+      ;;
+    Invalid|Rejected)
+      xcrun notarytool log "$sub_id" "${NOTARY_AUTH[@]}" --output-format json > "$log_json" || true
+      write_notary_status "$status_json" "$sub_id" "$notary_status" "false" "$target_path" "$kind"
+      echo "✗ Apple notarization rejected ($label, status=$notary_status); see $log_json" >&2
+      return 1
+      ;;
+    *)
+      write_notary_status "$status_json" "$sub_id" "${notary_status:-Unknown}" "false" "$target_path" "$kind"
+      echo "✗ Unexpected notarization status ($label, status=${notary_status:-<empty>}, wait_rc=$wait_rc)" >&2
+      return ${wait_rc:-1}
+      ;;
+  esac
+}
+
+notarize_and_staple_app() {
+  local app_path="$1" label="$2"
+  local tmp_zip_dir tmp_zip rc=0
+  tmp_zip_dir=$(mktemp -d "${TMPDIR:-/tmp}/paulibot-notary.XXXXXX")
+  tmp_zip="$tmp_zip_dir/$DMG_BASE.zip"
+  ditto -c -k --keepParent "$app_path" "$tmp_zip"
+  notarize_submit_wait "$tmp_zip" "${label}-app" "$app_path" "app" || rc=$?
+  rm -rf "$tmp_zip_dir"
+  if [ $rc -ne 0 ]; then
+    return $rc
+  fi
+  echo "Stapling notarization ticket to app (${label}-app): $app_path" >&2
+  xcrun stapler staple "$app_path" >&2
+  xcrun stapler validate "$app_path" >&2
+  spctl --assess --type execute -vv "$app_path" >&2
+  local sub_id
+  sub_id=$(tr -d '[:space:]' < "$NOTARY_DIR/notarization-${label}-app-submission-id.txt")
+  write_notary_status "$NOTARY_DIR/notarization-${label}-app-status.json" "$sub_id" "Accepted" "true" "$app_path" "app"
+}
+
+notarize_and_staple_dmg() {
+  local dmg_path="$1" label="$2"
+  local rc=0
+  notarize_submit_wait "$dmg_path" "${label}-dmg" "$dmg_path" "dmg" || rc=$?
+  if [ $rc -eq 75 ]; then
+    return 75
+  fi
+  if [ $rc -ne 0 ]; then
+    rm -f "$dmg_path"
+    return $rc
+  fi
+  echo "Stapling notarization ticket to DMG (${label}-dmg): $dmg_path" >&2
+  xcrun stapler staple "$dmg_path" >&2
+  xcrun stapler validate "$dmg_path" >&2
+  spctl --assess --type open --context context:primary-signature -vv "$dmg_path" >&2
+  local sub_id
+  sub_id=$(tr -d '[:space:]' < "$NOTARY_DIR/notarization-${label}-dmg-submission-id.txt")
+  write_notary_status "$NOTARY_DIR/notarization-${label}-dmg-status.json" "$sub_id" "Accepted" "true" "$dmg_path" "dmg"
+}
+
+# ---------- Single-build lock ----------
+mkdir -p "$DIR/dist"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  holder=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "Another build is already running (pid $holder); wait for it to finish and try again." >&2
+    exit 1
+  fi
+  rm -rf "$LOCK"
+  mkdir "$LOCK"
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
+trap 'exit 130' INT TERM HUP
+
+# ---------- Compile Swift client ----------
+# Keep release-only flags out of the developer binary used by the standalone tests.
+SCRATCH=(--scratch-path "${PAULIBOT_SCRATCH:-$CACHE/swiftpm-$BUILD_MODE}")
+NATIVE=$(uname -m)
+case $NATIVE in
+  arm64) OTHER=x86_64 ;;
+  x86_64) OTHER=arm64 ;;
+  *) echo "Unsupported CPU architecture: $NATIVE" >&2; exit 1 ;;
+esac
+
+OTHER_BIN=""
+if [ $DMG -eq 1 ]; then
+  echo "Building client ($OTHER, for cross-architecture DMG)…" >&2
+  (cd "$CLIENT_DIR" && swift build -c release --arch $OTHER "${RELEASE_FLAGS[@]}" "${SCRATCH[@]}" >&2)
+  OTHER_BIN="$(cd "$CLIENT_DIR" && swift build -c release --arch $OTHER "${RELEASE_FLAGS[@]}" "${SCRATCH[@]}" --show-bin-path)/paulibot"
+  [ -x "$OTHER_BIN" ] || { echo "Built binary missing: $OTHER_BIN" >&2; exit 1; }
+fi
+echo "Building client…" >&2
+(cd "$CLIENT_DIR" && swift build -c release "${RELEASE_FLAGS[@]}" "${SCRATCH[@]}" >&2)
+BIN="$(cd "$CLIENT_DIR" && swift build -c release "${RELEASE_FLAGS[@]}" "${SCRATCH[@]}" --show-bin-path)/paulibot"
+[ -x "$BIN" ] || { echo "Built binary missing: $BIN" >&2; exit 1; }
+
+# ---------- App icon ----------
+mkdir -p "$CACHE"
+ICON_SOURCE="$CLIENT_DIR/scripts/make-icon.swift"
+PAULI_SOURCE="$CLIENT_DIR/Sources/paulibot/PauliPet.swift"
+if [ ! -f "$CACHE/AppIcon.icns" ] || [ "$ICON_SOURCE" -nt "$CACHE/AppIcon.icns" ] || [ "$PAULI_SOURCE" -nt "$CACHE/AppIcon.icns" ]; then
+  rm -rf "$CACHE/AppIcon.iconset"
+  if swiftc "$PAULI_SOURCE" "$ICON_SOURCE" -o "$CACHE/make-icon" >&2 \
+     && "$CACHE/make-icon" "$CACHE/AppIcon.iconset" >&2 \
+     && iconutil -c icns "$CACHE/AppIcon.iconset" -o "$CACHE/AppIcon.icns"; then
+    :
+  else
+    echo "(Icon generation failed; falling back to default app icon)" >&2
+    rm -f "$CACHE/AppIcon.icns"
+  fi
+fi
+
+# ---------- Assemble staged .app bundle ----------
+rm -rf "$STAGE"
+CONTENTS="$STAGE/$NAME.app/Contents"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources/Fonts"
+cp "$BIN" "$CONTENTS/MacOS/paulibot"
+cp "$CLIENT_DIR/packaging/Fonts/Onest-latin.ttf" "$CLIENT_DIR/packaging/Fonts/OFL-Onest.txt" "$CONTENTS/Resources/Fonts/"
+[ -f "$CACHE/AppIcon.icns" ] && cp "$CACHE/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+
+# Localized permission strings (English + Simplified/Traditional Chinese)
+write_strings() {  # $1 locale  $2 display name  $3 apple events  $4 desktop  $5 documents  $6 downloads  $7 microphone
+  mkdir -p "$CONTENTS/Resources/$1.lproj"
+  {
+    printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "$2" "$2"
+    printf '"NSAppleEventsUsageDescription" = "%s";\n"NSDesktopFolderUsageDescription" = "%s";\n' "$3" "$4"
+    printf '"NSDocumentsFolderUsageDescription" = "%s";\n"NSDownloadsFolderUsageDescription" = "%s";\n"NSMicrophoneUsageDescription" = "%s";\n' "$5" "$6" "$7"
+  } > "$CONTENTS/Resources/$1.lproj/InfoPlist.strings"
+  plutil -lint "$CONTENTS/Resources/$1.lproj/InfoPlist.strings" >/dev/null
+}
+write_strings en "$NAME" \
+  "$NAME controls browsers, Finder and other apps to get the tasks you give it done." \
+  "$NAME reads and writes files on the Desktop to get the tasks you give it done." \
+  "$NAME keeps the notes and documents of your tasks in the Documents folder, and reads or writes files there when you ask." \
+  "$NAME reads and writes files in the Downloads folder to get the tasks you give it done." \
+  "Voice input in $NAME uses the microphone to turn what you say into text in the input box."
+for zh in zh-Hans zh-Hant; do
+  write_strings "$zh" "$NAME" \
+    "$NAME 要控制浏览器、访达等应用，才能替你完成交代的任务。" \
+    "$NAME 要读写桌面上的文件，才能替你完成交代的任务。" \
+    "$NAME 把任务里写的笔记和文档放在「文稿」文件夹里，也会按你的要求读写里面的文件。" \
+    "$NAME 要读写下载文件夹里的文件，才能替你完成交代的任务。" \
+    "$NAME 的语音输入要用麦克风，把你说的话转成文字填进输入框。"
+done
+
+# Copy standard .lproj UI localization tables into Contents/Resources/<lang>.lproj/
+for lang in en zh-Hans; do
+  src_strings="$CLIENT_DIR/Sources/paulibot/Resources/$lang.lproj/Localizable.strings"
+  if [ ! -f "$src_strings" ]; then
+    echo "✗ Missing localization resource file: $src_strings" >&2
+    exit 1
+  fi
+  mkdir -p "$CONTENTS/Resources/$lang.lproj"
+  cp "$src_strings" "$CONTENTS/Resources/$lang.lproj/Localizable.strings"
+  plutil -lint "$CONTENTS/Resources/$lang.lproj/Localizable.strings" >/dev/null
+done
+
+cat > "$CONTENTS/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>paulibot</string>
+  <key>CFBundleIdentifier</key><string>PLACEHOLDER_ID</string>
+  <key>CFBundleName</key><string>PLACEHOLDER_NAME</string>
+  <key>CFBundleDisplayName</key><string>PLACEHOLDER_NAME</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>zh-Hans</string>
+    <string>zh-Hant</string>
+  </array>
+  <key>LSHasLocalizedDisplayName</key><true/>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>LSUIElement</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticTermination</key><false/>
+  <key>NSSupportsSuddenTermination</key><false/>
+  <key>NSAppleEventsUsageDescription</key><string>PLACEHOLDER_NAME controls browsers, Finder and other apps to get the tasks you give it done.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>PLACEHOLDER_NAME reads and writes files on the Desktop to get the tasks you give it done.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>PLACEHOLDER_NAME keeps the notes and documents of your tasks in the Documents folder, and reads or writes files there when you ask.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>PLACEHOLDER_NAME reads and writes files in the Downloads folder to get the tasks you give it done.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Voice input in PLACEHOLDER_NAME uses the microphone to turn what you say into text in the input box.</string>
+</dict>
+</plist>
+PLIST
+plutil -replace CFBundleIdentifier -string "$ID" "$CONTENTS/Info.plist"
+plutil -replace CFBundleName -string "$NAME" "$CONTENTS/Info.plist"
+plutil -replace CFBundleDisplayName -string "$NAME" "$CONTENTS/Info.plist"
+plutil -replace NSAppleEventsUsageDescription -string "$NAME controls browsers, Finder and other apps to get the tasks you give it done." "$CONTENTS/Info.plist"
+plutil -replace NSDesktopFolderUsageDescription -string "$NAME reads and writes files on the Desktop to get the tasks you give it done." "$CONTENTS/Info.plist"
+plutil -replace NSDocumentsFolderUsageDescription -string "$NAME keeps the notes and documents of your tasks in the Documents folder, and reads or writes files there when you ask." "$CONTENTS/Info.plist"
+plutil -replace NSDownloadsFolderUsageDescription -string "$NAME reads and writes files in the Downloads folder to get the tasks you give it done." "$CONTENTS/Info.plist"
+plutil -replace NSMicrophoneUsageDescription -string "Voice input in $NAME uses the microphone to turn what you say into text in the input box." "$CONTENTS/Info.plist"
+if [ "$BUILD_MODE" != "officialLocked" ]; then
+  # Allow cleartext ws/http connections to local or LAN self-hosted test servers (TLS still enforced for non-loopback account auth).
+  plutil -insert NSAppTransportSecurity -xml '<dict><key>NSAllowsArbitraryLoads</key><true/></dict>' "$CONTENTS/Info.plist"
+fi
+plutil -insert PauliBotProjectID -string "$PROJECT_ID" "$CONTENTS/Info.plist"
+plutil -insert PauliBotEdition -string "$EDITION" "$CONTENTS/Info.plist"
+plutil -insert PauliBotBuildMode -string "$BUILD_MODE" "$CONTENTS/Info.plist"
+if [ $INTERNAL_DRAFT -eq 1 ]; then
+  plutil -insert PauliBotInternalDraft -bool true "$CONTENTS/Info.plist"
+fi
+
+app_version() {
+  if [ -n "$VERSION_OVERRIDE" ]; then
+    print -r -- "$VERSION_OVERRIDE"
+    return
+  fi
+  local sha day
+  if sha=$(git -C "$DIR" rev-parse --short=7 HEAD 2>/dev/null) && [ -n "$sha" ]; then
+    day=$(git -C "$DIR" log -1 --format=%cd --date=format-local:%Y%m%d HEAD)
+    [ -n "$(git -C "$DIR" status --porcelain 2>/dev/null)" ] && sha="$sha-dirty"
+    print -r -- "$day.$sha"
+  else
+    date +%Y%m%d
+  fi
+}
+plutil -insert CFBundleShortVersionString -string "$(app_version)" "$CONTENTS/Info.plist"
+plutil -insert CFBundleVersion -string "$(date +%Y%m%d.%H%M%S)" "$CONTENTS/Info.plist"
+plutil -lint "$CONTENTS/Info.plist" >/dev/null
+
+# ---------- Verify packaged binary before signing & installing ----------
+if [ -z "${PAULIBOT_SKIP_SELFTEST:-}" ]; then
+  if ! verify_packaged_binary "$CONTENTS/MacOS/paulibot"; then
+    echo "✗ Packaged binary verification failed; existing app bundle was left unchanged." >&2
+    rm -rf "$STAGE"
+    exit 1
+  fi
+fi
+
+# ---------- Sign (and optionally notarize/staple native .app) ----------
+sign_app "$STAGE/$NAME.app"
+if [ $NOTARIZE -eq 1 ]; then
+  NATIVE_LABEL=$NATIVE
+  [ "$NATIVE" = x86_64 ] && NATIVE_LABEL=x64
+  rc=0
+  notarize_and_staple_app "$STAGE/$NAME.app" "${EDITION}${FLAVOR_SUFFIX}-${NATIVE_LABEL}" || rc=$?
+  if [ $rc -ne 0 ]; then
+    rm -rf "$STAGE"
+    exit $rc
+  fi
+fi
+
+# ---------- Atomic swap into dist/ ----------
+OLD="$DIR/dist/.old-$$.app"
+[ -d "$APP" ] && mv "$APP" "$OLD"
+if ! mv "$STAGE/$NAME.app" "$APP"; then
+  [ -d "$OLD" ] && mv "$OLD" "$APP"
+  echo "✗ Failed to move new app into place; restored previous bundle." >&2
+  exit 1
+fi
+rm -rf "$OLD" "$STAGE"
+
+if [ $INSTALL -eq 1 ]; then
+  mkdir -p "$HOME/Applications"
+  rm -rf "$HOME/Applications/$NAME.app"
+  ditto "$APP" "$HOME/Applications/$NAME.app"
+  echo "Installed to $HOME/Applications/$NAME.app" >&2
+fi
+
+echo "Packaged: $APP ($BUILD_LABEL)" >&2
+echo "Version: $(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist") (build $(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist"))" >&2
+codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /Designated requirement: /p' >&2
+if [ -z "${PAULIBOT_FROM_UPDATE:-}" ] && pgrep -f "$NAME.app/Contents/MacOS/paulibot" >/dev/null 2>&1; then
+  echo "Note: an older instance is still running; quit and reopen it to use the new build." >&2
+fi
+
+# ---------- Per-architecture DMGs ----------
+if [ $DMG -eq 1 ]; then
+  VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")
+  DMGSTAGE="$DIR/dist/.dmg"
+  can_run() {
+    [ "$1" = "$NATIVE" ] && return 0
+    [ "$NATIVE" = arm64 ] && arch -x86_64 /usr/bin/true 2>/dev/null
+  }
+  for arch in $NATIVE $OTHER; do
+    label=$arch
+    [ $arch = x86_64 ] && label=x64
+    out="$DIR/dist/$DMG_BASE-$VERSION$EDITION_SUFFIX$FLAVOR_SUFFIX$DRAFT_SUFFIX-$label.dmg"
+    rm -rf "$DMGSTAGE"
+    mkdir -p "$DMGSTAGE"
+    ditto "$APP" "$DMGSTAGE/$NAME.app"
+    if [ $arch != $NATIVE ]; then
+      rm -rf "$DMGSTAGE/$NAME.app/Contents/CodeResources" "$DMGSTAGE/$NAME.app/Contents/_CodeSignature"
+      cp "$OTHER_BIN" "$DMGSTAGE/$NAME.app/Contents/MacOS/paulibot"
+      if [ -n "${PAULIBOT_SKIP_SELFTEST:-}" ]; then
+        :
+      elif can_run $arch; then
+        if ! verify_packaged_binary "$DMGSTAGE/$NAME.app/Contents/MacOS/paulibot"; then
+          echo "✗ Packaged binary verification failed for $label; skipping DMG creation." >&2
+          rm -rf "$DMGSTAGE"
+          exit 1
+        fi
+      else
+        echo "(Skipping selfcheck for $label on this host architecture; test on matching hardware before distributing.)" >&2
+      fi
+      sign_app "$DMGSTAGE/$NAME.app"
+      if [ $NOTARIZE -eq 1 ]; then
+        rc=0
+        notarize_and_staple_app "$DMGSTAGE/$NAME.app" "${EDITION}${FLAVOR_SUFFIX}-${label}" || rc=$?
+        if [ $rc -ne 0 ]; then
+          rm -rf "$DMGSTAGE"
+          exit $rc
+        fi
+      fi
+    fi
+    if [ -n "$SIGN_ID" ]; then
+      codesign --verify --deep --strict "$DMGSTAGE/$NAME.app" >&2
+    else
+      codesign --verify --strict "$DMGSTAGE/$NAME.app" >&2
+    fi
+    if [ $NOTARIZE -eq 1 ]; then
+      xcrun stapler validate "$DMGSTAGE/$NAME.app" >&2
+    fi
+    [ "$(lipo -archs "$DMGSTAGE/$NAME.app/Contents/MacOS/paulibot")" = "$arch" ] || { echo "✗ Binary in $label DMG does not match architecture $arch." >&2; rm -rf "$DMGSTAGE"; exit 1; }
+    ln -s /Applications "$DMGSTAGE/Applications"
+    rm -f "$out"
+    hdiutil create -quiet -volname "$NAME${EDITION_NAME:+ $EDITION_NAME}${INTERNAL_DRAFT_VOL:+ $INTERNAL_DRAFT_VOL}" -srcfolder "$DMGSTAGE" -fs HFS+ -format UDZO -ov "$out" >&2
+    rm -rf "$DMGSTAGE"
+    sign_dmg "$out"
+    if [ $NOTARIZE -eq 1 ]; then
+      rc=0
+      notarize_and_staple_dmg "$out" "${EDITION}${FLAVOR_SUFFIX}-${label}" || rc=$?
+      if [ $rc -ne 0 ]; then
+        exit $rc
+      fi
+    fi
+    echo "DMG ($BUILD_LABEL, $label): $out" >&2
+  done
+fi
+
+if [ $OPEN -eq 1 ]; then
+  open "$APP"
+fi

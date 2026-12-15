@@ -1,0 +1,158 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "connect.commands.schema.json",
+	"title": "/v1/connect: client-to-cloud commands",
+	"description": "Payload of rpc.line frames sent from client to cloud (one JSON object per line). Commands outside this allowlist are rejected. Commands carrying an id receive a matching response event (connect.events.schema.json), except answer, whose id references the original ask prompt and produces no response.\n\nCommand names do not expose server-internal routing; the client interacts with a single unified cloud session API.",
+	"oneOf": [
+		{ "$ref": "#/$defs/prompt" },
+		{ "$ref": "#/$defs/steer" },
+		{ "$ref": "#/$defs/abort" },
+		{ "$ref": "#/$defs/pause" },
+		{ "$ref": "#/$defs/resume" },
+		{ "$ref": "#/$defs/new_session" },
+		{ "$ref": "#/$defs/get_state" },
+		{ "$ref": "#/$defs/answer" },
+		{ "$ref": "#/$defs/get_settings" },
+		{ "$ref": "#/$defs/set_settings" }
+	],
+	"$defs": {
+		"command_id": { "description": "Client-assigned command identifier echoed back in the matching response event", "type": "string", "minLength": 1, "maxLength": 64 },
+		"voice": {
+			"description": "Present when a command originated from voice input (omitted for keyboard/click input). Carries only the four client-side fields the server cannot observe directly: recognition ID, microphone category, recording start timestamp, and speech-end timestamp.\n\nAudio is never sent on /v1/connect; it is streamed over /v1/asr and correlated via recognition_id.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["recognition_id", "device_type", "started_ms", "speech_ended_ms"],
+			"properties": {
+				"recognition_id": { "description": "Identifier of the /v1/asr recognition session (started.id)", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
+				"device_type": { "description": "Coarse microphone category only (hardware device names are never sent)", "enum": ["builtin", "bluetooth", "usb", "other"] },
+				"started_ms": { "description": "Client Unix timestamp in milliseconds when recording started", "type": "integer", "minimum": 0 },
+				"speech_ended_ms": { "description": "Client Unix timestamp in milliseconds when the user finished speaking (key release or finish click)", "type": "integer", "minimum": 0 }
+			}
+		},
+
+		"prompt": {
+			"description": "Submits a new task prompt.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "message"],
+			"properties": {
+				"type": { "const": "prompt" },
+				"id": { "$ref": "#/$defs/command_id" },
+				"message": { "description": "User's raw text without any client-added voice prefix (voice origin is conveyed via the voice object)", "type": "string" },
+				"voice": { "$ref": "#/$defs/voice" }
+			},
+			"examples": [{ "type": "prompt", "id": "gui-3", "message": "Open Calculator and compute 23 times 17" }, { "type": "prompt", "id": "gui-4", "message": "Open Calculator", "voice": { "recognition_id": "asr_7f3a9c2e41d8", "device_type": "builtin", "started_ms": 1765350000000, "speech_ended_ms": 1765350002100 } }],
+			"x-invalid": [
+				{ "type": "prompt", "id": "gui-4", "message": "Open Calculator", "voice": { "recognition_id": "asr_7f3a9c2e41d8", "device_type": "AirPods Pro", "started_ms": 1, "speech_ended_ms": 2 } },
+				{ "type": "prompt", "id": "gui-4", "message": "Open Calculator", "voice": { "recognition_id": "asr_7f3a9c2e41d8", "device_type": "builtin", "started_ms": 1, "speech_ended_ms": 2, "audio": "AAAA" } },
+				{ "type": "prompt", "id": "gui-4", "message": "Open Calculator", "action": "spawn_thinking" }
+			]
+		},
+		"steer": {
+			"description": "Interjects with a follow-up instruction while a task is running.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "message"],
+			"properties": {
+				"type": { "const": "steer" },
+				"id": { "$ref": "#/$defs/command_id" },
+				"message": { "type": "string" },
+				"voice": { "$ref": "#/$defs/voice" }
+			},
+			"examples": [{ "type": "steer", "id": "gui-5", "message": "Use dark mode" }, { "type": "steer", "id": "gui-9", "message": "Use the dark theme", "voice": { "recognition_id": "asr_0a1b2c3d4e5f", "device_type": "bluetooth", "started_ms": 1765350010000, "speech_ended_ms": 1765350011400 } }]
+		},
+		"abort": {
+			"description": "User-initiated stop command (distinct from answering a prompt). Sending a single abort suffices; the cloud stops execution and dismisses any pending ask prompts.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "abort" }, "id": { "$ref": "#/$defs/command_id" }, "voice": { "$ref": "#/$defs/voice", "description": "Present when triggered by a spoken stop phrase" } },
+			"examples": [{ "type": "abort" }, { "type": "abort", "voice": { "recognition_id": "asr_0a1b2c3d4e5f", "device_type": "builtin", "started_ms": 1765350010000, "speech_ended_ms": 1765350011400 } }]
+		},
+		"pause": {
+			"description": "User-initiated pause: asks the Agent to hold off on actions (for example while the user starts speaking) until resume arrives or the server pause timeout expires.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "pause" }, "id": { "$ref": "#/$defs/command_id" } },
+			"examples": [{ "type": "pause" }]
+		},
+		"resume": {
+			"description": "User-initiated resume after pause (speech finished or discarded).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "resume" }, "id": { "$ref": "#/$defs/command_id" } },
+			"examples": [{ "type": "resume" }]
+		},
+		"new_session": {
+			"description": "Starts a fresh conversation context without tearing down the transport session.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "new_session" }, "id": { "$ref": "#/$defs/command_id" } },
+			"examples": [{ "type": "new_session", "id": "gui-8" }]
+		},
+		"get_state": {
+			"description": "Liveness probe; the response indicates only success or failure without exposing internal state.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "get_state" }, "id": { "$ref": "#/$defs/command_id" } },
+			"examples": [{ "type": "get_state", "id": "gui-1" }]
+		},
+		"answer": {
+			"description": "Answers a pending ask prompt (connect.events.schema.json) using the same id. Exactly one of confirmed, value, or cancelled must be supplied. Answering false does not require an extra abort command.",
+			"oneOf": [
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["type", "id", "confirmed"],
+					"properties": { "type": { "const": "answer" }, "id": { "type": "string", "minLength": 1 }, "confirmed": { "type": "boolean" }, "voice": { "$ref": "#/$defs/voice" } }
+				},
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["type", "id", "value"],
+					"properties": { "type": { "const": "answer" }, "id": { "type": "string", "minLength": 1 }, "value": { "description": "Exact option string chosen from ask.options", "type": "string" }, "voice": { "$ref": "#/$defs/voice" } }
+				},
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["type", "id", "cancelled"],
+					"properties": { "type": { "const": "answer" }, "id": { "type": "string", "minLength": 1 }, "cancelled": { "const": true } }
+				}
+			],
+			"examples": [{ "type": "answer", "id": "ui-1", "confirmed": true }, { "type": "answer", "id": "ui-2", "value": "Continue" }, { "type": "answer", "id": "ui-3", "cancelled": true }, { "type": "answer", "id": "ui-5", "confirmed": true, "voice": { "recognition_id": "asr_0a1b2c3d4e5f", "device_type": "builtin", "started_ms": 1765350010000, "speech_ended_ms": 1765350011400 } }],
+			"x-invalid": [{ "type": "answer", "id": "ui-1", "confirmed": true, "value": "x" }, { "type": "answer", "confirmed": true }, { "type": "extension_ui_response", "id": "ui-1", "confirmed": true }]
+		},
+
+		"settings": {
+			"description": "Allowlisted server-side user settings readable and writable from the panel (model configuration is server-internal and never exposed).",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"allowAll": { "description": "Allow routine actions without prompting for confirmation (enabled by default)", "type": "boolean" },
+				"maxTurns": { "description": "Maximum turns per task", "type": "integer", "minimum": 20, "maximum": 2000 },
+				"browser": { "description": "Preferred browser app name for web pages, or empty string for system default (rejects paths and newlines)", "type": "string", "pattern": "^$|^[\\p{L}\\p{N}][\\p{L}\\p{N} ._+&()'-]{0,79}$" }
+			}
+		},
+		"get_settings": {
+			"description": "Reads the allowlisted server-side settings for this user.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "id"],
+			"properties": { "type": { "const": "get_settings" }, "id": { "$ref": "#/$defs/command_id" } },
+			"examples": [{ "type": "get_settings", "id": "gui-2" }]
+		},
+		"set_settings": {
+			"description": "Updates one or more allowlisted settings; any unknown key or invalid value rejects the entire command.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "id", "settings"],
+			"properties": { "type": { "const": "set_settings" }, "id": { "$ref": "#/$defs/command_id" }, "settings": { "$ref": "#/$defs/settings", "minProperties": 1 } },
+			"examples": [{ "type": "set_settings", "id": "gui-6", "settings": { "allowAll": true } }],
+			"x-invalid": [{ "type": "set_settings", "id": "gui-6", "settings": { "model": "x" } }, { "type": "set_settings", "id": "gui-6", "settings": {} }, { "type": "set_settings", "id": "gui-6", "settings": { "browser": "/bin/sh\nrm" } }]
+		}
+	}
+}

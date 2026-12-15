@@ -1,0 +1,34 @@
+# SwiftPM, Xcode and local build outputs
+.build/
+.swiftpm/
+dist/
+DerivedData/
+*.xcodeproj
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+*.xcarchive/
+*.dSYM/
+.DS_Store
+
+# Local environment overrides. Keep documented, sanitized examples.
+.env
+.env.*
+!.env.example
+
+# Signing credentials and local provisioning profiles
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+
+# PauliBot configuration and local sessions
+.paulibot/
+.paulibot-*/
+account.json
+auth.json
+/server.json
+/gui.json

@@ -1,0 +1,38 @@
+PauliBot
+Copyright 2026 CyboPal (https://cybopal.com)
+
+This product includes software developed by CyboPal and licensed under the
+Apache License, Version 2.0.
+
+========================================================================
+Third-Party Components
+========================================================================
+
+libfvad (WebRTC Voice Activity Detection)
+  Location: client/Sources/CFVAD/
+  Copyright (c) 2011, The WebRTC project authors. All rights reserved.
+  Copyright (c) 2016 Daniel Pirch
+  License: BSD-3-Clause
+  Full license, authors, and patent grant notices are retained in:
+    - client/Sources/CFVAD/LICENSE
+    - client/Sources/CFVAD/AUTHORS
+    - client/Sources/CFVAD/PATENTS
+
+Onest (Latin variable font)
+  Location: client/packaging/Fonts/Onest-latin.ttf
+  Copyright 2021 The Onest Project Authors (https://github.com/googlefonts/onest)
+  License: SIL Open Font License, Version 1.1 (OFL-1.1)
+  Full license: client/packaging/Fonts/OFL-Onest.txt
+
+========================================================================
+Trademarks and Brand Assets
+========================================================================
+
+"PauliBot", "CyboPal", and the "Pauli" mascot character artwork and visual
+identity are trademarks and brand assets of CyboPal. In accordance with
+Section 6 of the Apache License, Version 2.0, the license grants no rights
+to use CyboPal's trade names, trademarks, service marks, product names, or
+mascot identity, except as required for reasonable and customary use in
+describing the origin of this software and reproducing this NOTICE file.
+Community or third-party redistributions should use a distinct product
+name and bundle identifier (for example via `--app-name` and `--bundle-id`).

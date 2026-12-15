@@ -1,0 +1,443 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "connect.device.schema.json",
+	"title": "/v1/connect: device capability RPCs",
+	"description": "Payload of data.line frames (one JSON object per line). Cloud -> client messages are method calls (call); client -> cloud messages are method replies (reply). Covers screen observation, desktop actions, screenshots, command execution, file operations, and panel HUD updates. User control commands (answer, abort, pause, resume) use rpc frames instead; events sent on data frames are rejected. Client implementation: handle in client/Sources/paulibot/main.swift and DeviceMethods.swift.",
+	"oneOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/reply" }],
+	"$defs": {
+		"rect": {
+			"description": "Screen rectangle in global display coordinates (points)",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["x", "y", "w", "h"],
+			"properties": { "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }
+		},
+		"app": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["name", "pid"],
+			"properties": { "name": { "type": "string" }, "bundleId": { "type": "string" }, "pid": { "type": "integer" } }
+		},
+		"region": { "enum": ["dialog", "sheet", "menu", "window", "web", "toolbar", "menubar", "popover"] },
+		"kind": {
+			"description": "Actionable UI element kind",
+			"enum": ["button", "link", "textField", "textArea", "searchField", "checkbox", "radio", "tab", "popup", "comboBox", "menuItem", "menuBarItem", "slider", "stepper", "row", "cell", "disclosure", "scrollArea", "image", "group", "colorWell", "dateField", "segment", "other"]
+		},
+
+		"call": {
+			"description": "Invokes a device capability method; id increases per multiplexed connection and is echoed in reply.",
+			"x-from": "cloud",
+			"oneOf": [
+				{ "$ref": "#/$defs/call_hello" },
+				{ "$ref": "#/$defs/call_configure" },
+				{ "$ref": "#/$defs/call_observe" },
+				{ "$ref": "#/$defs/call_act" },
+				{ "$ref": "#/$defs/call_shot" },
+				{ "$ref": "#/$defs/call_text" },
+				{ "$ref": "#/$defs/call_apps" },
+				{ "$ref": "#/$defs/call_modifiers" },
+				{ "$ref": "#/$defs/call_hud" },
+				{ "$ref": "#/$defs/call_event" },
+				{ "$ref": "#/$defs/call_dev_exec" },
+				{ "$ref": "#/$defs/call_dev_bash" },
+				{ "$ref": "#/$defs/call_dev_kill" },
+				{ "$ref": "#/$defs/call_dev_fs" }
+			],
+			"examples": [{ "id": 5, "method": "observe", "params": {} }],
+			"x-invalid": [{ "id": 5, "method": "eval", "params": { "code": "1" } }]
+		},
+		"reply": {
+			"description": "Method call result (shape defined per method in result_*) or error message for the cloud Agent.",
+			"x-from": "client",
+			"oneOf": [
+				{ "type": "object", "additionalProperties": false, "required": ["id", "result"], "properties": { "id": { "type": "integer" }, "result": {} } },
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["id", "error"],
+					"properties": { "id": { "type": "integer" }, "error": { "type": "object", "additionalProperties": false, "required": ["message"], "properties": { "message": { "type": "string" } } } }
+				}
+			],
+			"examples": [{ "id": 3, "result": { "ok": true } }, { "id": 4, "error": { "message": "No Screen Recording permission" } }]
+		},
+
+		"call_hello": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method"],
+			"properties": { "id": { "type": "integer" }, "method": { "const": "hello" }, "params": { "type": "object", "additionalProperties": false } },
+			"examples": [{ "id": 1, "method": "hello", "params": {} }]
+		},
+		"result_hello": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["version", "pid", "axTrusted", "screenCapture"],
+			"properties": {
+				"version": { "type": "string" },
+				"pid": { "type": "integer" },
+				"axTrusted": { "description": "Whether macOS Accessibility permission is granted", "type": "boolean" },
+				"screenCapture": { "description": "Whether macOS Screen Recording permission is granted", "type": "boolean" },
+				"frontmost": { "anyOf": [{ "$ref": "#/$defs/app" }, { "type": "null" }] }
+			}
+		},
+		"call_configure": {
+			"description": "First call after opening a device connection: configures HUD visibility and excluded PIDs.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "configure" },
+				"params": { "type": "object", "additionalProperties": false, "properties": { "excludePids": { "type": "array", "items": { "type": "integer" } }, "hud": { "type": "boolean" } } }
+			},
+			"examples": [{ "id": 1, "method": "configure", "params": { "excludePids": [], "hud": true } }]
+		},
+		"result_ok": { "type": "object", "additionalProperties": false, "required": ["ok"], "properties": { "ok": { "const": true } } },
+
+		"call_observe": {
+			"description": "Observes the target app window's actionable controls and visible text.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "observe" },
+				"params": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"pid": { "type": "integer" },
+						"bundleId": { "type": "string" },
+						"excludePids": { "type": "array", "items": { "type": "integer" } },
+						"maxMs": { "type": "integer" },
+						"maxNodes": { "type": "integer" },
+						"menubar": { "type": "boolean" },
+						"ocr": { "description": "auto: run OCR only on large opaque regions; off: disable OCR; force: OCR the full window", "enum": ["auto", "off", "force"] },
+						"settleFrom": { "description": "Wait after an action until the snapshot fingerprint differs from settleFrom and stays stable for two consecutive reads", "type": "string" },
+						"settleMaxMs": { "type": "integer" }
+					}
+				}
+			},
+			"examples": [{ "id": 5, "method": "observe", "params": { "ocr": "auto" } }]
+		},
+		"result_observe": {
+			"description": "Screen observation snapshot (mirrors Snapshot in client/Sources/paulibot/Model.swift). Additional fields are permitted for forward evolution.",
+			"type": "object",
+			"required": ["sid", "app", "actionables", "texts", "groups", "ocr", "opaque", "notes", "fingerprint", "stats", "timestamp"],
+			"properties": {
+				"sid": { "type": "string" },
+				"app": { "$ref": "#/$defs/app" },
+				"window": { "type": "object", "properties": { "title": { "type": "string" }, "role": { "type": "string" }, "subrole": { "type": "string" }, "frame": { "$ref": "#/$defs/rect" } } },
+				"url": { "type": "string" },
+				"focusedId": { "type": "string" },
+				"focusedText": { "type": "string" },
+				"actionables": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": ["id", "kind", "role", "name", "region", "states", "actions", "typable", "scrollable", "secure", "order"],
+						"properties": { "id": { "type": "string" }, "kind": { "$ref": "#/$defs/kind" }, "role": { "type": "string" }, "name": { "type": "string" }, "region": { "$ref": "#/$defs/region" }, "frame": { "$ref": "#/$defs/rect" }, "states": { "type": "array", "items": { "type": "string" } }, "actions": { "type": "array", "items": { "type": "string" } }, "typable": { "type": "boolean" }, "scrollable": { "type": "boolean" }, "secure": { "type": "boolean" }, "order": { "type": "integer" } }
+					}
+				},
+				"texts": { "type": "array", "items": { "type": "object", "required": ["id", "text", "type", "region", "order"], "properties": { "id": { "type": "string" }, "text": { "type": "string" }, "type": { "type": "string" }, "region": { "$ref": "#/$defs/region" }, "order": { "type": "integer" } } } },
+				"groups": { "type": "array", "items": { "type": "object", "required": ["id", "kind"], "properties": { "id": { "type": "string" }, "kind": { "type": "string" } } } },
+				"ocr": { "type": "array", "items": { "type": "object", "required": ["id", "text", "frame", "confidence"], "properties": { "id": { "type": "string" }, "text": { "type": "string" }, "frame": { "$ref": "#/$defs/rect" }, "confidence": { "type": "number" } } } },
+				"opaque": { "type": "array", "items": { "type": "object", "required": ["frame", "role"], "properties": { "frame": { "$ref": "#/$defs/rect" }, "role": { "type": "string" } } } },
+				"notes": { "type": "array", "items": { "type": "string" } },
+				"fingerprint": { "type": "string" },
+				"stats": {
+					"type": "object",
+					"required": ["visited", "actionable", "texts", "ms", "truncated", "method"],
+					"properties": { "visited": { "type": "integer" }, "actionable": { "type": "integer" }, "texts": { "type": "integer" }, "ms": { "type": "integer" }, "truncated": { "type": "boolean" }, "method": { "type": "string" } }
+				},
+				"timestamp": { "type": "number" }
+			}
+		},
+
+		"action": {
+			"description": "A single desktop UI action.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["kind"],
+			"properties": {
+				"kind": { "enum": ["click", "double_click", "right_click", "type", "key", "scroll", "drag", "open_app", "open_url", "wait", "select"] },
+				"id": { "description": "Element identifier from the latest observe snapshot", "type": "string" },
+				"toId": { "type": "string" },
+				"text": { "type": "string" },
+				"mode": { "enum": ["replace", "append"] },
+				"submit": { "type": "boolean" },
+				"key": { "type": "string" },
+				"direction": { "enum": ["up", "down", "left", "right"] },
+				"amount": { "type": "number" },
+				"app": { "type": "string" },
+				"url": { "type": "string" },
+				"ms": { "type": "number" },
+				"option": { "type": "string" },
+				"confirmed": { "description": "Whether the user explicitly confirmed this step", "type": "boolean" },
+				"x": { "type": "number" },
+				"y": { "type": "number" }
+			}
+		},
+		"call_act": {
+			"description": "Performs a UI action on the device.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": { "id": { "type": "integer" }, "method": { "const": "act" }, "params": { "$ref": "#/$defs/action" } },
+			"examples": [{ "id": 6, "method": "act", "params": { "kind": "click", "id": "b12" } }, { "id": 7, "method": "act", "params": { "kind": "type", "id": "t3", "text": "23*17", "mode": "replace", "submit": true } }],
+			"x-invalid": [{ "id": 6, "method": "act", "params": { "kind": "shell", "text": "rm -rf /" } }]
+		},
+		"result_act": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["ok", "method"],
+			"properties": { "ok": { "type": "boolean" }, "method": { "type": "string" }, "note": { "type": "string" }, "app": { "$ref": "#/$defs/app" }, "hit": { "enum": ["target", "other"] } }
+		},
+
+		"call_shot": {
+			"description": "Captures a screenshot and returns base64-encoded JPEG data in result.b64.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "shot" },
+				"params": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"scope": { "enum": ["window", "screen", "element"] },
+						"id": { "type": "string" },
+						"pid": { "type": "integer" },
+						"marks": { "type": "array", "items": { "type": "string" } },
+						"maxEdge": { "type": "integer" },
+						"maxPixels": { "type": "integer" },
+						"minEdge": { "type": "integer" },
+						"quality": { "type": "number" },
+						"region": { "$ref": "#/$defs/rect" },
+						"outlines": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["rect"], "properties": { "rect": { "$ref": "#/$defs/rect" }, "label": { "type": "string" } } } }
+					}
+				}
+			},
+			"examples": [{ "id": 8, "method": "shot", "params": { "scope": "window", "maxEdge": 1568 } }]
+		},
+		"result_shot": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["path", "width", "height", "frame", "marked", "ms", "b64"],
+			"properties": {
+				"path": { "description": "Temporary path on the device (the cloud reads image bytes from b64)", "type": "string" },
+				"width": { "type": "integer" },
+				"height": { "type": "integer" },
+				"frame": { "$ref": "#/$defs/rect" },
+				"marked": { "type": "integer" },
+				"ms": { "type": "integer" },
+				"b64": { "description": "Base64-encoded JPEG image bytes", "type": "string" }
+			}
+		},
+
+		"call_text": {
+			"description": "Reads the full untruncated text of an element from the latest observe snapshot.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "text" },
+				"params": { "type": "object", "additionalProperties": false, "required": ["id"], "properties": { "id": { "type": "string" }, "limit": { "type": "integer", "minimum": 1 } } }
+			},
+			"examples": [{ "id": 9, "method": "text", "params": { "id": "t7", "limit": 20000 } }]
+		},
+		"result_text": { "type": "object", "additionalProperties": false, "required": ["id", "text"], "properties": { "id": { "type": "string" }, "text": { "type": ["string", "null"] } } },
+
+		"call_apps": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method"],
+			"properties": { "id": { "type": "integer" }, "method": { "const": "apps" }, "params": { "type": "object", "additionalProperties": false } },
+			"examples": [{ "id": 10, "method": "apps", "params": {} }]
+		},
+		"result_apps": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["running", "installed"],
+			"properties": { "running": { "type": "array", "items": { "$ref": "#/$defs/app" } }, "installed": { "type": "array", "items": { "type": "string" } } }
+		},
+
+		"call_modifiers": {
+			"description": "Releases any stuck keyboard modifier keys.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method"],
+			"properties": { "id": { "type": "integer" }, "method": { "const": "modifiers" }, "params": { "type": "object", "additionalProperties": false } },
+			"examples": [{ "id": 11, "method": "modifiers", "params": {} }]
+		},
+		"result_modifiers": { "type": "object", "additionalProperties": false, "required": ["released"], "properties": { "released": { "type": "integer", "minimum": 0 } } },
+
+		"call_hud": {
+			"description": "Display-only panel status update. When mode is waiting_user, the actual interactive prompt is delivered separately via an ask event (connect.events.schema.json).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "hud" },
+				"params": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"mode": { "enum": ["running", "thinking", "waiting_user", "done", "failed", "idle"] },
+						"visible": { "type": "boolean" },
+						"title": { "type": "string" },
+						"goal": { "type": "string" },
+						"detail": { "type": "string" }
+					}
+				}
+			},
+			"examples": [{ "id": 12, "method": "hud", "params": { "mode": "running", "title": "Action", "detail": "Click =" } }]
+		},
+		"call_event": {
+			"description": "Appends a progress log entry rendered by the panel according to kind.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "event" },
+				"params": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["kind"],
+					"properties": { "kind": { "enum": ["info", "memory", "follow_step", "adjust", "allowed", "net_slow", "net_ok", "task_end", "error"] }, "text": { "type": "string" }, "detail": { "type": "string" } }
+				}
+			},
+			"examples": [{ "id": 13, "method": "event", "params": { "kind": "follow_step", "text": "Click =" } }],
+			"x-invalid": [{ "id": 13, "method": "event", "params": { "kind": "handoff", "text": "x" } }, { "id": 13, "method": "event", "params": { "kind": "skill", "text": "x" } }]
+		},
+
+		"call_dev_exec": {
+			"description": "Executes a program directly on the device without a shell (semantics match Node.js execFile).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "dev_exec" },
+				"params": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["cmd", "args"],
+					"properties": { "cmd": { "type": "string" }, "args": { "type": "array", "items": { "type": "string" } }, "timeout": { "type": "number" }, "maxBuffer": { "type": "number" }, "input": { "type": "string" }, "cwd": { "type": "string" } }
+				}
+			},
+			"examples": [{ "id": 14, "method": "dev_exec", "params": { "cmd": "/usr/bin/mdfind", "args": ["-name", "report"], "timeout": 30000 } }]
+		},
+		"result_dev_exec": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["code", "stdout", "stderr"],
+			"properties": { "code": { "type": ["integer", "null"] }, "stdout": { "type": "string" }, "stderr": { "type": "string" }, "error": { "type": "string" }, "timedOut": { "type": "boolean" } }
+		},
+		"call_dev_bash": {
+			"description": "Runs a shell command on the device; id can be passed to dev_kill to terminate it early.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "dev_bash" },
+				"params": { "type": "object", "additionalProperties": false, "required": ["id", "command"], "properties": { "id": { "type": "string" }, "command": { "type": "string" }, "cwd": { "type": "string" }, "timeout": { "type": "number" } } }
+			},
+			"examples": [{ "id": 15, "method": "dev_bash", "params": { "id": "bk3x9a1", "command": "ls ~/Desktop", "cwd": "/Users/a/Documents/PauliBot", "timeout": 120000 } }]
+		},
+		"result_dev_bash": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["code", "output", "timedOut"],
+			"properties": { "code": { "type": ["integer", "null"] }, "output": { "description": "Combined stdout and stderr stream", "type": "string" }, "timedOut": { "type": "boolean" } }
+		},
+		"call_dev_kill": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": { "id": { "type": "integer" }, "method": { "const": "dev_kill" }, "params": { "type": "object", "additionalProperties": false, "required": ["id"], "properties": { "id": { "type": "string" } } } },
+			"examples": [{ "id": 16, "method": "dev_kill", "params": { "id": "bk3x9a1" } }]
+		},
+		"result_dev_kill": { "type": "object", "additionalProperties": false, "required": ["killed"], "properties": { "killed": { "type": "boolean" } } },
+
+		"result_dev_fs_read": { "type": "object", "additionalProperties": false, "required": ["b64"], "properties": { "b64": { "description": "Base64-encoded file contents", "type": "string" } } },
+		"result_dev_fs_write": { "$ref": "#/$defs/result_ok" },
+		"result_dev_fs_mkdir": { "$ref": "#/$defs/result_ok" },
+		"result_dev_fs_access": { "$ref": "#/$defs/result_ok" },
+		"result_dev_fs_mime": { "type": "object", "additionalProperties": false, "required": ["mime"], "properties": { "mime": { "description": "Detected image MIME type, or null if not a supported image", "anyOf": [{ "enum": ["image/jpeg", "image/png", "image/gif", "image/webp"] }, { "type": "null" }] } } },
+		"result_dev_fs_paths": {
+			"description": "real: resolved symlink targets (unresolvable paths omitted); text: leading bytes of requested files (unreadable omitted), with truncated paths listed in cut; tmp: device temporary directory",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"tmp": { "type": "string" },
+				"real": { "type": "object", "additionalProperties": { "type": "string" } },
+				"text": { "type": "object", "additionalProperties": { "type": "string" } },
+				"cut": { "type": "array", "items": { "type": "string" } }
+			}
+		},
+		"result_dev_fs_apps": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["names", "bundles"],
+			"properties": {
+				"names": { "type": "array", "items": { "type": "string" } },
+				"bundles": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["path", "mtime"], "properties": { "path": { "type": "string" }, "mtime": { "type": "number" } } } }
+			}
+		},
+		"result_dev_fs_plists": {
+			"description": "Map from plist file path to requested key values (unreadable files omitted)",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["plists"],
+			"properties": { "plists": { "type": "object", "additionalProperties": { "type": "object" } } }
+		},
+		"call_dev_fs": {
+			"description": "File operations on the device. Errors follow Node.js errno formatting (e.g. ENOENT: no such file or directory, open '...').",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["id", "method", "params"],
+			"properties": {
+				"id": { "type": "integer" },
+				"method": { "const": "dev_fs" },
+				"params": {
+					"oneOf": [
+						{ "description": "Read file -> { b64 }", "type": "object", "additionalProperties": false, "required": ["op", "path"], "properties": { "op": { "const": "read" }, "path": { "type": "string" } } },
+						{ "description": "Write file in place (creating parent directories if needed) -> { ok }", "type": "object", "additionalProperties": false, "required": ["op", "path", "b64"], "properties": { "op": { "const": "write" }, "path": { "type": "string" }, "b64": { "type": "string" } } },
+						{ "description": "Create directory -> { ok }", "type": "object", "additionalProperties": false, "required": ["op", "path"], "properties": { "op": { "const": "mkdir" }, "path": { "type": "string" } } },
+						{ "description": "Check read or read/write access -> { ok }", "type": "object", "additionalProperties": false, "required": ["op", "path"], "properties": { "op": { "const": "access" }, "path": { "type": "string" }, "mode": { "enum": ["r", "rw"] } } },
+						{ "description": "Detect image MIME type -> { mime } (null if not an image)", "type": "object", "additionalProperties": false, "required": ["op", "path"], "properties": { "op": { "const": "mime" }, "path": { "type": "string" } } },
+						{
+							"description": "Batch path inspection -> { tmp?, real?, text?, cut? }",
+							"type": "object",
+							"additionalProperties": false,
+							"required": ["op", "real", "read", "maxBytes"],
+							"properties": { "op": { "const": "paths" }, "real": { "type": "array", "items": { "type": "string" } }, "read": { "type": "array", "items": { "type": "string" } }, "maxBytes": { "type": "integer", "minimum": 0 } }
+						},
+						{
+							"description": "Discover installed apps in given directories -> { names, bundles }",
+							"type": "object",
+							"additionalProperties": false,
+							"required": ["op", "dirs", "nameDirs"],
+							"properties": { "op": { "const": "apps" }, "dirs": { "type": "array", "items": { "type": "string" } }, "nameDirs": { "type": "array", "items": { "type": "string" } } }
+						},
+						{
+							"description": "Batch read selected keys from Info.plist files -> { plists }",
+							"type": "object",
+							"additionalProperties": false,
+							"required": ["op", "paths", "keys", "langs"],
+							"properties": { "op": { "const": "plists" }, "paths": { "type": "array", "items": { "type": "string" } }, "keys": { "type": "array", "items": { "type": "string" } }, "langs": { "type": "array", "items": { "type": "string" } } }
+						}
+					]
+				}
+			},
+			"examples": [{ "id": 17, "method": "dev_fs", "params": { "op": "read", "path": "/Users/a/notes.txt" } }, { "id": 18, "method": "dev_fs", "params": { "op": "access", "path": "/Users/a/notes.txt", "mode": "rw" } }],
+			"x-invalid": [{ "id": 17, "method": "dev_fs", "params": { "op": "unlink", "path": "/Users/a/notes.txt" } }]
+		}
+	}
+}

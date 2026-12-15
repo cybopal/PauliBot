@@ -1,0 +1,104 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "asr.schema.json",
+	"title": "/v1/asr: streaming speech recognition text frames",
+	"description": "Text frames exchanged over /v1/asr. Audio is sent as raw binary PCM frames matching the format declared in start. See protocol/asr-api.md for handshake, limits, and retry rules. Client implementation: AsrProtocol in client/Sources/paulibot/CloudRecognizer.swift.",
+	"oneOf": [
+		{ "$ref": "#/$defs/start" },
+		{ "$ref": "#/$defs/end" },
+		{ "$ref": "#/$defs/keepalive" },
+		{ "$ref": "#/$defs/started" },
+		{ "$ref": "#/$defs/partial" },
+		{ "$ref": "#/$defs/final" },
+		{ "$ref": "#/$defs/error" }
+	],
+	"$defs": {
+		"start": {
+			"description": "First frame: recognition configuration. The server validates client frames strictly and rejects unknown fields with bad_request.",
+			"x-from": "client",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "audio"],
+			"properties": {
+				"type": { "const": "start" },
+				"audio": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["encoding", "sample_rate", "channels"],
+					"properties": { "encoding": { "const": "pcm_s16le" }, "sample_rate": { "const": 16000 }, "channels": { "const": 1 } }
+				},
+				"language_hints": { "description": "Expected spoken languages (BCP 47 hints, not strict constraints)", "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$" } },
+				"partials": { "description": "Whether to request interim partial transcripts (default: false)", "type": "boolean" },
+				"keyterms": { "description": "Preferred vocabulary terms (1-64 chars each, no control characters or leading/trailing whitespace)", "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" } }
+			},
+			"examples": [{ "type": "start", "audio": { "encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1 }, "language_hints": ["zh", "en"], "partials": true, "keyterms": ["PauliBot", "Pauli"] }],
+			"x-invalid": [{ "type": "start", "audio": { "encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1 }, "model": "x" }, { "type": "start", "audio": { "encoding": "opus", "sample_rate": 16000, "channels": 1 } }, { "type": "start", "audio": { "encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1 }, "language_hints": ["zh_CN"] }, { "type": "start", "audio": { "encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1 }, "keyterms": [" Pauli\n"] }]
+		},
+		"end": {
+			"description": "End of speech; the client decides when an utterance ends.",
+			"x-from": "client",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "end" } },
+			"examples": [{ "type": "end" }]
+		},
+		"keepalive": {
+			"description": "Keeps the connection alive while no audio is being sent; the server does not reply.",
+			"x-from": "client",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "keepalive" } },
+			"examples": [{ "type": "keepalive" }]
+		},
+		"started": {
+			"description": "Confirms start was accepted. Clients must ignore unknown server fields for forward compatibility.",
+			"x-from": "cloud",
+			"type": "object",
+			"required": ["type", "id", "partials", "keyterms", "limits"],
+			"properties": {
+				"type": { "const": "started" },
+				"id": { "description": "Recognition identifier, attached to spoken commands as voice.recognition_id in connect.commands.schema.json", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
+				"partials": { "description": "Whether interim partial transcripts will actually be emitted", "type": "boolean" },
+				"keyterms": { "description": "Number of keyterms applied", "type": "integer", "minimum": 0 },
+				"limits": {
+					"type": "object",
+					"required": ["max_audio_ms", "max_session_ms", "idle_timeout_ms", "max_frame_bytes"],
+					"properties": { "max_audio_ms": { "type": "integer", "minimum": 1 }, "max_session_ms": { "type": "integer", "minimum": 1 }, "idle_timeout_ms": { "type": "integer", "minimum": 1 }, "max_frame_bytes": { "type": "integer", "minimum": 2 } }
+				}
+			},
+			"examples": [{ "type": "started", "id": "asr_7f3a9c2e41d8", "partials": true, "keyterms": 2, "limits": { "max_audio_ms": 300000, "max_session_ms": 600000, "idle_timeout_ms": 30000, "max_frame_bytes": 65536 } }]
+		},
+		"partial": {
+			"description": "Interim snapshot of the full utterance so far (replaces the previous partial; display only).",
+			"x-from": "cloud",
+			"type": "object",
+			"required": ["type", "text"],
+			"properties": { "type": { "const": "partial" }, "text": { "type": "string" } },
+			"examples": [{ "type": "partial", "text": "Open Calculator and compute 23 times" }]
+		},
+		"final": {
+			"description": "Final transcript emitted once after end, followed by normal close (1000).",
+			"x-from": "cloud",
+			"type": "object",
+			"required": ["type", "text", "audio_ms"],
+			"properties": { "type": { "const": "final" }, "text": { "description": "Final transcript text (may be empty if no speech was recognized)", "type": "string" }, "audio_ms": { "description": "Total audio duration received by the server in milliseconds", "type": "integer", "minimum": 0 } },
+			"examples": [{ "type": "final", "text": "Open Calculator and compute 23 times 17.", "audio_ms": 4180 }]
+		},
+		"error": {
+			"description": "Recognition error, followed by closing the WebSocket (close code = 4000 + HTTP status). Uses fixed codes with no free-form error text.",
+			"x-from": "cloud",
+			"type": "object",
+			"required": ["type", "code", "retryable"],
+			"properties": {
+				"type": { "const": "error" },
+				"code": { "enum": ["bad_request", "audio_too_long", "timeout", "rate_limited", "unavailable", "failed"] },
+				"retryable": { "type": "boolean" },
+				"retry_after_ms": { "type": "integer", "minimum": 0 },
+				"param": { "description": "Present only for bad_request: offending field path", "type": "string" }
+			},
+			"examples": [{ "type": "error", "code": "unavailable", "retryable": true, "retry_after_ms": 1000 }, { "type": "error", "code": "bad_request", "retryable": false, "param": "audio.sample_rate" }]
+		}
+	}
+}

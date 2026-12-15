@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 676" width="1180" height="676" role="img" aria-labelledby="diagramTitle diagramDesc">
+  <title id="diagramTitle">PauliBot Architecture</title>
+  <desc id="diagramDesc">PauliBot overall architecture. User Device (Computer / Robot) connects directly to Interaction Model over a full-duplex WebRTC live path. An async delegation and sideband boundary decouples the live voice loop from Interaction Runtime, Task Agent, and Computer Use / Robot Use execution adapters. A local stop path bypasses cloud inference.</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "DejaVu Sans", sans-serif; fill: #e2e8f0; }
+      .svg-title { font-size: 20px; font-weight: 700; fill: #f1f5f9; }
+      .svg-title-sm { font-size: 19px; font-weight: 700; fill: #f1f5f9; }
+      .svg-body { font-size: 14px; font-weight: 500; fill: #e2e8f0; }
+      .svg-coord-title { font-size: 14px; font-weight: 700; fill: #f8fafc; }
+      .svg-sub { font-size: 12.5px; fill: #cbd5e1; }
+      .svg-small { font-size: 12px; fill: #94a3b8; }
+      .svg-band-label { font-size: 12px; font-weight: 600; letter-spacing: 0.4px; fill: #94a3b8; }
+      .band-live { fill: #171422; stroke: #6f5a96; stroke-width: 1.2; }
+      .band-async { fill: #121720; stroke: #364152; stroke-width: 1.2; }
+      .boundary-line { stroke: #7c68a6; stroke-width: 1.5; stroke-dasharray: 6 5; }
+      .boundary-pill { fill: #161b22; stroke: #7c68a6; stroke-width: 1.2; }
+      .boundary-text { fill: #c4b5fd; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; }
+      .box-user { fill: #161b22; stroke: #475569; stroke-width: 1.4; }
+      .box-model { fill: #201933; stroke: #8b73cc; stroke-width: 1.5; }
+      .box-custom { fill: #261d14; stroke: #b9802b; stroke-width: 1.4; }
+      .box-coord { fill: #352513; stroke: #a67229; stroke-width: 1; }
+      .tag-user { fill: #cbd5e1; font-size: 12px; font-weight: 700; letter-spacing: 0.3px; }
+      .tag-model { fill: #c4b5fd; font-size: 12px; font-weight: 700; letter-spacing: 0.3px; }
+      .tag-custom { fill: #fbbf24; font-size: 12px; font-weight: 700; letter-spacing: 0.3px; }
+      .arrow-main { fill: none; stroke: #8b9bb0; stroke-width: 1.8; stroke-linejoin: round; }
+      .arrow-live { fill: none; stroke: #a78bfa; stroke-width: 2.4; stroke-linejoin: round; }
+      .arrow-delegate { fill: none; stroke: #a78bfa; stroke-width: 2; stroke-linejoin: round; }
+      .arrow-sideband { fill: none; stroke: #f59e0b; stroke-width: 2; stroke-linejoin: round; }
+      .arrow-stop { fill: none; stroke: #f97316; stroke-width: 2; stroke-dasharray: 6 4; stroke-linejoin: round; }
+      .arrow-subtle { fill: none; stroke: #7c8da1; stroke-width: 1.5; stroke-linejoin: round; }
+      .lbl-live { fill: #c4b5fd; font-size: 13px; font-weight: 700; }
+      .lbl-delegate { fill: #c4b5fd; font-size: 12.5px; font-weight: 700; }
+      .lbl-sideband { fill: #fbbf24; font-size: 12.5px; font-weight: 700; }
+      .lbl-stop { fill: #fb923c; font-size: 12.5px; font-weight: 700; }
+      .lbl-edge { fill: #e2e8f0; font-size: 12.5px; font-weight: 600; }
+      .marker-main { fill: #8b9bb0; }
+      .marker-live { fill: #a78bfa; }
+      .marker-sideband { fill: #f59e0b; }
+      .marker-stop { fill: #f97316; }
+    </style>
+    <marker id="m-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 Z" class="marker-main" />
+    </marker>
+    <marker id="m-live" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 Z" class="marker-live" />
+    </marker>
+    <marker id="m-sideband" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 Z" class="marker-sideband" />
+    </marker>
+    <marker id="m-stop" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1 1 L 9 5 L 1 9 Z" class="marker-stop" />
+    </marker>
+  </defs>
+
+  <rect width="1180" height="676" fill="#0d1117" />
+
+  <!-- Top Legend -->
+  <text x="22" y="19" class="svg-small">PauliBot Architecture · Orange: custom runtime, agent &amp; adapters · Purple: Interaction Model</text>
+
+  <!-- Band 1: Live Path -->
+  <rect x="20" y="30" width="1140" height="162" rx="12" class="band-live" />
+  <text x="36" y="49" class="svg-band-label">LIVE PATH · DIRECT FULL-DUPLEX INTERACTION (THE VOICE MUST FLOW · NON-BLOCKING)</text>
+
+  <!-- Band 2: Async Delegation & Execution Plane -->
+  <rect x="20" y="266" width="1140" height="388" rx="12" class="band-async" />
+  <text x="36" y="285" class="svg-band-label">ASYNC DELEGATION &amp; EXECUTION PLANE</text>
+
+  <!-- Horizontal Async Boundary Line -->
+  <line x1="20" y1="229" x2="1160" y2="229" class="boundary-line" />
+  <rect x="794" y="216" width="140" height="26" rx="13" class="boundary-pill" />
+  <text x="864" y="233" class="boundary-text" text-anchor="middle">ASYNC BOUNDARY</text>
+
+  <!-- ===== ARROWS & LABELS ===== -->
+
+  <!-- 1. Direct Live Path: User Device (Computer / Robot) <-> Interaction Model -->
+  <g>
+    <path d="M 460 119 H 710" class="arrow-live" marker-start="url(#m-live)" marker-end="url(#m-live)" />
+    <text x="585" y="94" class="lbl-live" text-anchor="middle">Direct Full-Duplex Stream</text>
+    <text x="585" y="111" class="svg-small" text-anchor="middle">WebRTC · Audio / Visual ↔ Speech</text>
+    <text x="585" y="141" class="svg-small" text-anchor="middle">Turnless dialogue · Native barge-in</text>
+  </g>
+
+  <!-- 2. Local Stop Path: User Device (Computer / Robot) -> Interaction Runtime (bypasses cloud model) -->
+  <g>
+    <path d="M 175 180 V 257 H 414 V 295" class="arrow-stop" marker-end="url(#m-stop)" />
+    <text x="165" y="216" class="lbl-stop" text-anchor="end">Local stop path</text>
+    <text x="165" y="246" class="svg-small" text-anchor="end">No cloud round trip</text>
+  </g>
+
+  <!-- 3. Session Bootstrap & Local UI: User Device (Computer / Robot) <-> Interaction Runtime -->
+  <g>
+    <path d="M 446 180 V 295" class="arrow-subtle" marker-start="url(#m-main)" marker-end="url(#m-main)" />
+    <text x="456" y="216" class="svg-small">Session init / token</text>
+    <text x="456" y="246" class="svg-small">Local UI &amp; status</text>
+  </g>
+
+  <!-- 4. Async Delegation: Interaction Model -> Interaction Runtime -->
+  <g>
+    <path d="M 768 180 V 295" class="arrow-delegate" marker-end="url(#m-live)" />
+    <text x="756" y="216" class="lbl-delegate" text-anchor="end">Async delegation (RPC)</text>
+    <text x="756" y="246" class="svg-small" text-anchor="end">Intent · Tool / revision / cancel</text>
+  </g>
+
+  <!-- 5. Sideband Result Injection: Interaction Runtime -> Interaction Model -->
+  <g>
+    <path d="M 810 390 H 956 V 180" class="arrow-sideband" marker-end="url(#m-sideband)" />
+    <text x="968" y="318" class="lbl-sideband">Sideband injection</text>
+    <text x="968" y="338" class="svg-small">Verified results &amp; state</text>
+    <text x="968" y="356" class="svg-small">Observations · Progress</text>
+    <text x="968" y="374" class="svg-small">(Model speaks back live)</text>
+  </g>
+
+  <!-- 6. Backend Agent Delegation: Task Agent <-> Interaction Runtime -->
+  <g>
+    <path d="M 304 390 H 400" class="arrow-main" marker-start="url(#m-main)" marker-end="url(#m-main)" />
+    <text x="352" y="376" class="svg-small" text-anchor="middle">Task / Plan</text>
+    <text x="352" y="410" class="svg-small" text-anchor="middle">State / Tools</text>
+  </g>
+
+  <!-- 7. Execution Coordination: Interaction Runtime <-> Computer Use & Robot Use -->
+  <g>
+    <path d="M 505 483 V 516 H 355 V 548" class="arrow-main" marker-start="url(#m-main)" marker-end="url(#m-main)" />
+    <path d="M 705 483 V 516 H 805 V 548" class="arrow-main" marker-start="url(#m-main)" marker-end="url(#m-main)" />
+    <text x="355" y="507" class="lbl-edge" text-anchor="middle">Actions / Observations / Receipts</text>
+    <text x="832" y="507" class="lbl-edge" text-anchor="middle">Actions / Observations / Receipts</text>
+  </g>
+
+  <!-- ===== COMPONENT BOXES ===== -->
+
+  <!-- Box 1: User Device (Computer / Robot) -->
+  <g>
+    <rect x="76" y="58" width="384" height="122" rx="10" class="box-user" />
+    <text x="268" y="80" class="tag-user" text-anchor="middle">USER SURFACE · COMPUTER / ROBOT</text>
+    <text x="268" y="109" class="svg-title-sm" text-anchor="middle">User Device (Computer / Robot)</text>
+    <text x="268" y="136" class="svg-body" text-anchor="middle">Speech · Screen · Camera</text>
+    <text x="268" y="160" class="svg-small" text-anchor="middle">Direct WebRTC media · Live playback · Local UI</text>
+  </g>
+
+  <!-- Box 2: Interaction Model -->
+  <g>
+    <rect x="710" y="58" width="430" height="122" rx="10" class="box-model" />
+    <text x="730" y="80" class="tag-model">MODEL SERVICE · FULL-DUPLEX LIVE</text>
+    <text x="730" y="109" class="svg-title">Interaction Model</text>
+    <text x="730" y="133" class="svg-sub">Turnless listen &amp; speak · Model-native barge-in</text>
+    <text x="730" y="152" class="svg-sub">Multimodal context · World / intent modeling</text>
+    <text x="730" y="170" class="svg-small">Emits async delegation — never blocks live voice</text>
+  </g>
+
+  <!-- Box 3: Task Agent -->
+  <g>
+    <rect x="34" y="295" width="270" height="188" rx="10" class="box-custom" />
+    <text x="52" y="319" class="tag-custom">CUSTOM · ASYNC BACKEND AGENT</text>
+    <text x="52" y="351" class="svg-title">Task Agent</text>
+    <text x="52" y="381" class="svg-sub">Long-horizon planning</text>
+    <text x="52" y="405" class="svg-sub">Multi-step tool calls · Replanning</text>
+    <text x="52" y="432" class="svg-small">Session memory &amp; task context</text>
+    <text x="52" y="456" class="svg-small">Async reasoning (off live path)</text>
+  </g>
+
+  <!-- Box 4: Interaction Runtime + Execution Coordinator -->
+  <g>
+    <rect x="400" y="295" width="410" height="188" rx="10" class="box-custom" />
+    <text x="420" y="317" class="tag-custom">CUSTOM · CLIENT DELEGATION &amp; COORDINATION</text>
+    <text x="420" y="344" class="svg-title">Interaction Runtime</text>
+    <text x="420" y="367" class="svg-small">Goal version · Observations · In-flight actions</text>
+    <rect x="420" y="380" width="370" height="35" rx="6" class="box-coord" />
+    <text x="605" y="403" class="svg-coord-title" text-anchor="middle">Execution Coordinator</text>
+    <text x="420" y="439" class="svg-small">Validation · Cancel ACK · Receipts · Deduplication</text>
+    <text x="420" y="460" class="svg-small">Single action-commit owner · Sideband state sync</text>
+  </g>
+
+  <!-- Box 5: Computer Use -->
+  <g>
+    <rect x="180" y="548" width="350" height="94" rx="10" class="box-custom" />
+    <text x="200" y="571" class="tag-custom">CUSTOM EXECUTION ADAPTER</text>
+    <text x="200" y="600" class="svg-title">Computer Use</text>
+    <text x="200" y="626" class="svg-body">Browser · GUI · Application API</text>
+  </g>
+
+  <!-- Box 6: Robot Use -->
+  <g>
+    <rect x="630" y="548" width="350" height="94" rx="10" class="box-custom" />
+    <text x="650" y="571" class="tag-custom">CUSTOM EXECUTION ADAPTER</text>
+    <text x="650" y="600" class="svg-title">Robot Use</text>
+    <text x="650" y="626" class="svg-body">Skill · Policy · Local controller</text>
+  </g>
+
+  <!-- Footer Caption -->
+  <text x="590" y="670" class="svg-small" text-anchor="middle">Direct Live Path handles continuous voice/barge-in; Interaction Runtime owns Client Delegation, sideband updates, and device action commits.</text>
+</svg>

@@ -1,0 +1,155 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "connect.frames.schema.json",
+	"title": "/v1/connect: WebSocket transport frames",
+	"description": "Every WebSocket text frame exchanged between the device client and the cloud server. Handshake and ack frames are unsequenced; application frames carry a strictly increasing sequence number s so unacknowledged frames can be replayed after reconnect. Client implementation: client/Sources/paulibot/DeviceLink.swift and DeviceClient.swift.",
+	"oneOf": [
+		{ "$ref": "#/$defs/hello" },
+		{ "$ref": "#/$defs/hello_resume" },
+		{ "$ref": "#/$defs/ready" },
+		{ "$ref": "#/$defs/resumed" },
+		{ "$ref": "#/$defs/error" },
+		{ "$ref": "#/$defs/ack" },
+		{ "$ref": "#/$defs/rpc" },
+		{ "$ref": "#/$defs/open" },
+		{ "$ref": "#/$defs/data" },
+		{ "$ref": "#/$defs/close" },
+		{ "$ref": "#/$defs/exit" },
+		{ "$ref": "#/$defs/bye" }
+	],
+	"$defs": {
+		"seq": { "description": "Strictly increasing sequence number for application frames sent in this direction, starting at 1", "type": "integer", "minimum": 1 },
+		"conn": { "description": "Multiplexed device connection identifier assigned by the cloud, starting at 1", "type": "integer", "minimum": 1 },
+		"session": { "description": "Connection session identifier", "type": "string", "pattern": "^[0-9a-f]{16}$" },
+		"api": { "description": "Protocol version spoken by the client; mismatches are rejected with error client_outdated or server_outdated (close code 4005). Incremented only on breaking wire changes.", "type": "integer", "minimum": 1 },
+
+		"hello": {
+			"description": "Opens a new session. First frame after connecting; reports device environment fields the server cannot inspect directly.",
+			"x-from": "client",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "api", "home", "cwd"],
+			"properties": {
+				"t": { "const": "hello" },
+				"api": { "$ref": "#/$defs/api" },
+				"home": { "description": "Device home directory (absolute path without ..)", "type": "string", "pattern": "^/" },
+				"cwd": { "description": "Default task working directory, strictly inside home", "type": "string", "pattern": "^/" },
+				"langs": { "description": "System language preference list (raw output of defaults read -g AppleLanguages)", "type": "string" },
+				"browser": { "description": "System default browser app name, or empty string if unset", "type": "string" },
+				"gui": { "description": "Whether the client is running with the GUI panel (false for headless mode)", "type": "boolean" },
+				"lang": { "description": "Selected UI language in the panel", "enum": ["zh", "en"] },
+				"os": { "description": "macOS version string (logged server-side only)", "type": "string", "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){0,2}$" },
+				"arch": { "enum": ["arm64", "x86_64"] },
+				"rosetta": { "description": "Whether the process is running under Rosetta translation", "type": "boolean" },
+				"testEnv": { "description": "Development/testing only: accepted only when the server explicitly enables test env forwarding; ignored in production", "type": "object", "additionalProperties": { "type": "string", "maxLength": 500 } }
+			},
+			"examples": [{ "t": "hello", "api": 2, "home": "/Users/a", "cwd": "/Users/a/Documents/PauliBot", "langs": "(\n    \"en-US\"\n)", "browser": "Safari", "gui": true, "lang": "en", "os": "15.5", "arch": "arm64", "rosetta": false }],
+			"x-invalid": [{ "t": "hello", "api": 2, "home": "Users/a", "cwd": "/Users/a/w" }, { "t": "hello", "api": 2, "home": "/Users/a", "cwd": "/Users/a/w", "model": "x" }, { "t": "hello", "home": "/Users/a", "cwd": "/Users/a/w" }]
+		},
+		"hello_resume": {
+			"description": "Resumes an existing session after disconnect; recv is the last peer sequence number already processed.",
+			"x-from": "client",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "api", "resume", "recv"],
+			"properties": {
+				"t": { "const": "hello" },
+				"api": { "$ref": "#/$defs/api" },
+				"resume": { "$ref": "#/$defs/session" },
+				"recv": { "type": "integer", "minimum": 0 }
+			},
+			"examples": [{ "t": "hello", "api": 2, "resume": "0123456789abcdef", "recv": 42 }]
+		},
+		"ready": {
+			"description": "Confirms a new session is ready. Contains only the session ID; no server-internal configuration is exposed.",
+			"x-from": "cloud",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "session"],
+			"properties": { "t": { "const": "ready" }, "session": { "$ref": "#/$defs/session" } },
+			"examples": [{ "t": "ready", "session": "0123456789abcdef" }],
+			"x-invalid": [{ "t": "ready", "session": "0123456789abcdef", "capture": "audio" }]
+		},
+		"resumed": {
+			"description": "Confirms session resume; recv is the last client sequence number already received by the cloud.",
+			"x-from": "cloud",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "recv"],
+			"properties": { "t": { "const": "resumed" }, "recv": { "type": "integer", "minimum": 0 } },
+			"examples": [{ "t": "resumed", "recv": 7 }]
+		},
+		"error": {
+			"description": "Handshake rejected, followed by closing the WebSocket (4000 bad hello/paths, 4003 session unresumable, 4004 user home missing, 4005 API version mismatch). client_outdated means the client must update and stop retrying; server_outdated means the server is upgrading and the client may retry later. Authentication failures return HTTP 401 before WebSocket upgrade.",
+			"x-from": "cloud",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "code"],
+			"properties": { "t": { "const": "error" }, "code": { "enum": ["forbidden", "no_session", "no_user_home", "bad_paths", "client_outdated", "server_outdated"] } },
+			"examples": [{ "t": "error", "code": "no_session" }]
+		},
+		"ack": {
+			"description": "Acknowledgment: a is the highest peer sequence number received so far (sent every 50 frames or 300 ms).",
+			"x-from": "both",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "a"],
+			"properties": { "t": { "const": "ack" }, "a": { "type": "integer", "minimum": 0 } },
+			"examples": [{ "t": "ack", "a": 50 }]
+		},
+		"rpc": {
+			"description": "Single JSON line on the Agent RPC stream. Client -> cloud: connect.commands.schema.json; cloud -> client: connect.events.schema.json.",
+			"x-from": "both",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "s", "line"],
+			"properties": { "t": { "const": "rpc" }, "s": { "$ref": "#/$defs/seq" }, "line": { "type": "string" } },
+			"examples": [{ "t": "rpc", "s": 3, "line": "{\"type\":\"abort\"}" }]
+		},
+		"open": {
+			"description": "Opens a multiplexed device connection c from the cloud Agent to the client.",
+			"x-from": "cloud",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "s", "c"],
+			"properties": { "t": { "const": "open" }, "s": { "$ref": "#/$defs/seq" }, "c": { "$ref": "#/$defs/conn" } },
+			"examples": [{ "t": "open", "s": 1, "c": 1 }]
+		},
+		"data": {
+			"description": "Single JSON line on multiplexed device connection c (connect.device.schema.json). Cloud -> client: call; client -> cloud: reply.",
+			"x-from": "both",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "s", "c", "line"],
+			"properties": { "t": { "const": "data" }, "s": { "$ref": "#/$defs/seq" }, "c": { "$ref": "#/$defs/conn" }, "line": { "type": "string" } },
+			"examples": [{ "t": "data", "s": 4, "c": 1, "line": "{\"id\":1,\"method\":\"hello\",\"params\":{}}" }]
+		},
+		"close": {
+			"description": "Closes multiplexed device connection c.",
+			"x-from": "both",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "s", "c"],
+			"properties": { "t": { "const": "close" }, "s": { "$ref": "#/$defs/seq" }, "c": { "$ref": "#/$defs/conn" } },
+			"examples": [{ "t": "close", "s": 9, "c": 1 }]
+		},
+		"exit": {
+			"description": "Signals that the cloud Agent session has terminated.",
+			"x-from": "cloud",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "s", "code"],
+			"properties": { "t": { "const": "exit" }, "s": { "$ref": "#/$defs/seq" }, "code": { "type": ["integer", "null"] } },
+			"examples": [{ "t": "exit", "s": 120, "code": 0 }]
+		},
+		"bye": {
+			"description": "Graceful session shutdown initiated by the client (reconnect or quit).",
+			"x-from": "client",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["t", "s"],
+			"properties": { "t": { "const": "bye" }, "s": { "$ref": "#/$defs/seq" } },
+			"examples": [{ "t": "bye", "s": 31 }]
+		}
+	}
+}

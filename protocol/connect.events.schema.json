@@ -1,0 +1,249 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "connect.events.schema.json",
+	"title": "/v1/connect: cloud-to-client events",
+	"description": "Payload of rpc.line frames sent from cloud to client (one JSON object per line). Only the allowlisted event types and fields listed here are emitted. Model names, token usage, reasoning text, internal tool names/arguments, server paths, and raw error strings are never sent.",
+	"oneOf": [
+		{ "$ref": "#/$defs/response" },
+		{ "$ref": "#/$defs/agent_start" },
+		{ "$ref": "#/$defs/agent_settled" },
+		{ "$ref": "#/$defs/agent_end" },
+		{ "$ref": "#/$defs/message_update" },
+		{ "$ref": "#/$defs/message_end" },
+		{ "$ref": "#/$defs/tool_execution_start" },
+		{ "$ref": "#/$defs/tool_execution_end" },
+		{ "$ref": "#/$defs/auto_retry_start" },
+		{ "$ref": "#/$defs/auto_retry_end" },
+		{ "$ref": "#/$defs/status" },
+		{ "$ref": "#/$defs/notice" },
+		{ "$ref": "#/$defs/ask" },
+		{ "$ref": "#/$defs/ask_dismissed" }
+	],
+	"$defs": {
+		"response": {
+			"description": "Reply to a client command. Successful responses include data only for get_settings/set_settings; failures return a fixed error code without free-form text.",
+			"oneOf": [
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["type", "command", "success"],
+					"properties": {
+						"type": { "const": "response" },
+						"id": { "type": "string" },
+						"command": { "type": "string" },
+						"success": { "const": true },
+						"data": {
+							"description": "Present only for get_settings / set_settings: { settings }",
+							"type": "object",
+							"additionalProperties": false,
+							"properties": { "settings": { "$ref": "connect.commands.schema.json#/$defs/settings" } }
+						}
+					}
+				},
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["type", "command", "success", "error"],
+					"properties": {
+						"type": { "const": "response" },
+						"id": { "type": "string" },
+						"command": { "type": "string" },
+						"success": { "const": false },
+						"error": {
+							"description": "Fixed error code without free text: failed, not_allowed, bad_request, bad_value, or unknown_setting.",
+							"enum": ["failed", "not_allowed", "bad_request", "bad_value", "unknown_setting"]
+						}
+					}
+				}
+			],
+			"examples": [
+				{ "type": "response", "id": "gui-3", "command": "prompt", "success": true },
+				{ "type": "response", "id": "gui-2", "command": "get_settings", "success": true, "data": { "settings": { "allowAll": true, "maxTurns": 200, "browser": "" } } },
+				{ "type": "response", "id": "gui-6", "command": "set_settings", "success": false, "error": "bad_value" }, { "type": "response", "id": "gui-7", "command": "bash", "success": false, "error": "not_allowed" }
+			],
+			"x-invalid": [{ "type": "response", "id": "gui-1", "command": "get_state", "success": true, "data": { "model": { "id": "x" } } }, { "type": "response", "id": "gui-7", "command": "bash", "success": false, "error": "command bash is not allowed" }]
+		},
+		"agent_start": {
+			"description": "The Agent has started processing a turn.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "agent_start" } },
+			"examples": [{ "type": "agent_start" }]
+		},
+		"agent_settled": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "agent_settled" } },
+			"examples": [{ "type": "agent_settled" }]
+		},
+		"agent_end": {
+			"description": "The current turn has finished. willRetry indicates an automatic retry is about to start.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "willRetry"],
+			"properties": { "type": { "const": "agent_end" }, "willRetry": { "type": "boolean" } },
+			"examples": [{ "type": "agent_end", "willRetry": false }]
+		},
+		"message_update": {
+			"description": "Streams incremental assistant text (text_delta) or signals the start of thinking (thinking_start, without reasoning content).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "assistantMessageEvent"],
+			"properties": {
+				"type": { "const": "message_update" },
+				"assistantMessageEvent": {
+					"oneOf": [
+						{ "type": "object", "additionalProperties": false, "required": ["type", "delta"], "properties": { "type": { "const": "text_delta" }, "delta": { "type": "string", "minLength": 1 } } },
+						{ "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "thinking_start" } } }
+					]
+				}
+			},
+			"examples": [{ "type": "message_update", "assistantMessageEvent": { "type": "text_delta", "delta": "Sure, " } }, { "type": "message_update", "assistantMessageEvent": { "type": "thinking_start" } }],
+			"x-invalid": [{ "type": "message_update", "assistantMessageEvent": { "type": "thinking_delta", "delta": "..." } }]
+		},
+		"message_end": {
+			"description": "Signals completion of a message: assistant stop reason (with a fixed errorMessage on failure), task summary report (cu-report), or approach adjustment summary (cu-adjust). Note: cu-report and cu-adjust are intentionally retained API v2 wire constants.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "message"],
+			"properties": {
+				"type": { "const": "message_end" },
+				"message": {
+					"oneOf": [
+						{
+							"type": "object",
+							"additionalProperties": false,
+							"required": ["role"],
+							"properties": {
+								"role": { "const": "assistant" },
+								"stopReason": { "description": "Completion reason such as stop, toolUse, length, error, or aborted (user-triggered stops always report aborted)", "type": "string" },
+								"errorMessage": { "const": "cloud service error" }
+							}
+						},
+						{
+							"type": "object",
+							"additionalProperties": false,
+							"required": ["role", "customType", "content"],
+							"properties": { "role": { "const": "custom" }, "customType": { "const": "cu-report" }, "content": { "description": "User-facing task summary report", "type": "string" } }
+						},
+						{
+							"type": "object",
+							"additionalProperties": false,
+							"required": ["role", "customType", "details"],
+							"properties": {
+								"role": { "const": "custom" },
+								"customType": { "const": "cu-adjust" },
+								"details": { "type": "object", "additionalProperties": false, "properties": { "summary": { "type": "string" }, "steps": { "type": "array", "items": { "type": "string" } } } }
+							}
+						}
+					]
+				}
+			},
+			"examples": [
+				{ "type": "message_end", "message": { "role": "assistant", "stopReason": "stop" } },
+				{ "type": "message_end", "message": { "role": "assistant", "stopReason": "error", "errorMessage": "cloud service error" } },
+				{ "type": "message_end", "message": { "role": "custom", "customType": "cu-report", "content": "Done: the result is 391." } },
+				{ "type": "message_end", "message": { "role": "custom", "customType": "cu-adjust", "details": { "summary": "Trying another approach", "steps": ["Click Settings"] } } }
+			],
+			"x-invalid": [{ "type": "message_end", "message": { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "full text" }] } }, { "type": "message_end", "message": { "role": "toolResult" } }]
+		},
+		"tool_execution_start": {
+			"description": "Signals the start of a user-visible step with a localized label and one-line description (internal tool names and raw arguments are omitted).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "toolCallId", "label", "text"],
+			"properties": { "type": { "const": "tool_execution_start" }, "toolCallId": { "type": "string" }, "label": { "type": "string" }, "text": { "type": "string" } },
+			"examples": [{ "type": "tool_execution_start", "toolCallId": "call_1", "label": "Action", "text": "click b12" }],
+			"x-invalid": [{ "type": "tool_execution_start", "toolCallId": "call_1", "toolName": "act", "args": {} }]
+		},
+		"tool_execution_end": {
+			"description": "Signals completion of a step with a one-line summary rather than raw model-facing tool output.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "toolCallId", "isError", "summary"],
+			"properties": { "type": { "const": "tool_execution_end" }, "toolCallId": { "type": "string" }, "isError": { "type": "boolean" }, "summary": { "type": "string" } },
+			"examples": [{ "type": "tool_execution_end", "toolCallId": "call_1", "isError": false, "summary": "Calculator · 28 actionable elements" }]
+		},
+		"auto_retry_start": {
+			"description": "The cloud service encountered a transient error and is retrying automatically.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type"],
+			"properties": { "type": { "const": "auto_retry_start" }, "attempt": { "type": "integer", "minimum": 1 }, "maxAttempts": { "type": "integer", "minimum": 1 } },
+			"examples": [{ "type": "auto_retry_start", "attempt": 1, "maxAttempts": 3 }]
+		},
+		"auto_retry_end": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "success"],
+			"properties": { "type": { "const": "auto_retry_end" }, "success": { "type": "boolean" } },
+			"examples": [{ "type": "auto_retry_end", "success": true }]
+		},
+		"status": {
+			"description": "Updates the panel status line (display only; no reply expected).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "text"],
+			"properties": { "type": { "const": "status" }, "text": { "type": "string" } },
+			"examples": [{ "type": "status", "text": "Reading the screen" }]
+		},
+		"notice": {
+			"description": "Shows a notification banner to the user (display only; no reply expected).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "message", "level"],
+			"properties": { "type": { "const": "notice" }, "message": { "type": "string" }, "level": { "enum": ["info", "warning", "error"] } },
+			"examples": [{ "type": "notice", "message": "Cloud service error", "level": "error" }]
+		},
+		"ask": {
+			"description": "Interactive prompt from the Agent requiring a user response via answer (connect.commands.schema.json) with the same id. Unsupported prompt kinds (such as free-text input) are cancelled server-side. Dismissed via ask_dismissed when no longer active.",
+			"oneOf": [
+				{
+					"description": "Select one option from a list; answered via answer.value.",
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["type", "id", "kind", "options"],
+					"properties": { "type": { "const": "ask" }, "id": { "type": "string", "minLength": 1 }, "kind": { "const": "select" }, "title": { "type": "string" }, "options": { "type": "array", "minItems": 1, "items": { "type": "string" } } }
+				},
+				{
+					"description": "Yes/no confirmation or user-handoff prompt; answered via answer.confirmed. Supports optional confirmLabel and cancelLabel button titles and spoken confirm/stop responses.",
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["type", "id", "kind"],
+					"properties": {
+						"type": { "const": "ask" },
+						"id": { "type": "string", "minLength": 1 },
+						"kind": { "const": "confirm" },
+						"title": { "type": "string" },
+						"message": { "type": "string" },
+						"confirmLabel": { "description": "Optional custom label for the affirmative button (defaults to the panel's localized Confirm)", "type": "string", "minLength": 1 },
+						"cancelLabel": { "description": "Optional custom label for the negative button", "type": "string", "minLength": 1 }
+					}
+				}
+			],
+			"examples": [
+				{ "type": "ask", "id": "ui-2", "kind": "select", "title": "Delete these 3 files?", "options": ["Continue", "Stop"] },
+				{ "type": "ask", "id": "ui-1", "kind": "confirm", "title": "Send email", "message": "Recipient: a@example.com" },
+				{ "type": "ask", "id": "ui-5", "kind": "confirm", "title": "Your turn", "message": "Enter your bank card PIN. Only you should perform this step.", "confirmLabel": "Done, continue", "cancelLabel": "Stop task" }
+			],
+			"x-invalid": [
+				{ "type": "ask", "id": "ui-4", "kind": "input", "title": "x" },
+				{ "type": "ask", "kind": "select", "options": ["Continue", "Stop"] },
+				{ "type": "ask", "id": "ui-2", "kind": "select", "options": [] },
+				{ "type": "ask", "kind": "confirm", "title": "x" },
+				{ "type": "ask", "id": "", "kind": "confirm", "title": "x" },
+				{ "type": "extension_ui_request", "id": "ui-1", "method": "confirm", "title": "x" }
+			]
+		},
+		"ask_dismissed": {
+			"description": "Dismisses a pending ask prompt (timed out, task stopped, or answered elsewhere). Clients that send abort may dismiss locally without waiting.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["type", "id"],
+			"properties": { "type": { "const": "ask_dismissed" }, "id": { "type": "string", "minLength": 1 } },
+			"examples": [{ "type": "ask_dismissed", "id": "ui-5" }]
+		}
+	}
+}
