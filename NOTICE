@@ -9,6 +9,7 @@ Third-Party Components
 ========================================================================
 
 libfvad (WebRTC Voice Activity Detection)
+  Revision: v1.0-6-gaa3c662 (2019-06-08)
   Location: client/Sources/CFVAD/
   Copyright (c) 2011, The WebRTC project authors. All rights reserved.
   Copyright (c) 2016 Daniel Pirch
@@ -19,6 +20,7 @@ libfvad (WebRTC Voice Activity Detection)
     - client/Sources/CFVAD/PATENTS
 
 Onest (Latin variable font)
+  Font version: 1.000 (gftools 0.9.33)
   Location: client/packaging/Fonts/Onest-latin.ttf
   Copyright 2021 The Onest Project Authors (https://github.com/googlefonts/onest)
   License: SIL Open Font License, Version 1.1 (OFL-1.1)

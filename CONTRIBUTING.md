@@ -13,6 +13,8 @@ Because of this mirror workflow:
 
 ## Before Opening a Pull Request
 
+Follow the [Google Swift Style Guide](https://google.github.io/swift/) for new Swift files and match the surrounding style in existing files.
+
 1. **Keep changes focused:** Prefer small, well-scoped PRs covering either the macOS client (`client/`), the packaging script (`bin/build-app`), the public protocol (`protocol/`), or standalone tests (`tests/`).
 2. **Preserve security boundaries:** Do not relax `BuildMode` isolation, CLI/socket allowlists, kernel `LOCAL_PEERPID` checks, Hardened Runtime entitlements, or custom-server confirmation / HTTPS rules. See [SECURITY.md](SECURITY.md).
 3. **Update protocol schemas first:** If a change affects wire messages, update the relevant `protocol/*.schema.json` and specification markdown (`protocol/connect-api.md` or `protocol/asr-api.md`) together with client code and `wire-samples` coverage.

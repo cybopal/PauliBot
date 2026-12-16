@@ -4,6 +4,8 @@
 
 **Full-duplex omni-modal AI assistant for Computer Use & Robot Use by [CyboPal Lab](https://lab.cybopal.com/)**
 
+**Skydive-style voice control for your Mac, with vision on demand to save tokens**
+
 [![Apply for Private Beta](https://img.shields.io/badge/Private%20Beta-Apply%20Now-7856a1?style=for-the-badge)](https://lab.cybopal.com/products/paulibot/apply)
 [![CyboPal Lab](https://img.shields.io/badge/CyboPal%20Lab-lab.cybopal.com-183047?style=for-the-badge)](https://lab.cybopal.com/)
 

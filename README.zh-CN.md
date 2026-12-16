@@ -4,6 +4,8 @@
 
 **来自 [CyboPal Lab](https://lab.cybopal.com/) 的 Computer Use + Robot Use 全双工全模态 AI 助手**
 
+**像 Skydive 一样用语音操控 Mac，按需看图，节省视觉 token**
+
 [![申请 Private Beta 内测](https://img.shields.io/badge/Private%20Beta-%E7%AB%8B%E5%8D%B3%E7%94%B3%E8%AF%B7-7856a1?style=for-the-badge)](https://lab.cybopal.com/products/paulibot/apply)
 [![CyboPal Lab](https://img.shields.io/badge/CyboPal%20Lab-lab.cybopal.com-183047?style=for-the-badge)](https://lab.cybopal.com/)
 
