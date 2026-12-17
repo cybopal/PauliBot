@@ -43,7 +43,7 @@ client/
 bin/build-app
 ```
 
-默认情况下，`bin/build-app` 产出 **`customPackaged`** 形态（`dist/PauliBot Custom.app`，Bundle ID `com.cybopal.paulibot.custom`，配置目录 `~/.paulibot-custom`），默认分区为海外版（`--edition intl`；国内版可传 `--edition cn`）。
+默认情况下，`bin/build-app` 产出 **`customPackaged`** 形态（`dist/PauliBot Custom.app`，Bundle ID `com.cybopal.paulibot.custom`，配置目录 `~/.paulibot-custom`），默认分区为国际版（`--edition intl`；亚太版 APAC 可传 `--edition cn`）。
 
 客户端在编译期严格隔离三档构建形态（完整威胁模型与签名要求见 [SECURITY.md](../SECURITY.md)）：
 
@@ -57,7 +57,7 @@ bin/build-app
 
 ## 连接服务端
 
-- **官方云端（Private Beta）：** **[前往申请 Private Beta 内测](https://lab.cybopal.com/products/paulibot/apply)** 获取托管体验账号。官方版本默认通过 HTTPS/WSS 连接 `pauli-bot.cybopal.bot`（`intl`）或 `pauli-bot.cybopal.net`（`cn`），使用 OAuth 2.0 / OIDC 账号登录。
+- **官方云端（Private Beta）：** **[前往申请 Private Beta 内测](https://lab.cybopal.com/paulibot/apply)** 获取托管体验账号。官方版本默认通过 HTTPS/WSS 连接 `pauli-bot.cybopal.bot`（`intl`）或 `pauli-bot.cybopal.net`（`cn`），使用 OAuth 2.0 / OIDC 账号登录。
 - **自定义 / 自建服务端：** 在 `customPackaged` 或 `devLocalControl` 形态下，打开 **设置 › 服务器** 填写域名或 IP、端口、TLS 开关及认证方式（账号登录或静态访问 Token）。
   - 在两档打包形态（`officialLocked` 与 `customPackaged`）下，非回环地址的账号登录始终强制启用 **HTTPS/TLS** 并要求 `/v1/auth-config` 严格同源；仅 `devLocalControl` 本地开发形态支持通过 `PAULIBOT_ALLOW_INSECURE_DEV_HTTP=1` 显式放行非回环明文 HTTP 账号登录（详见 [SECURITY.md](../SECURITY.md)）。
   - 连接任何非官方服务器时，界面与菜单栏会展示常驻非官方标识，且每次启动均须在面板内点击内存态确认卡片后才会建立连接或发送凭据。

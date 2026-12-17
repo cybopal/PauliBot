@@ -1,6 +1,6 @@
 import Foundation
 
-/// Client edition: `cn` connects to the China production environment; `intl` (default) connects to the international one.
+/// Client edition: `cn` connects to the Asia Pacific (APAC) production environment; `intl` (default) connects to the international one.
 /// Fixed at build time (`bin/build-app --edition cn|intl`, stored under `PauliBotEdition` in Info.plist) and not user-switchable.
 /// Bare `swift build` binaries (CLI / automated tests) have no Info.plist and fall back to `PAULIBOT_EDITION`, defaulting to `.intl`.
 /// Packaged `.app` bundles always honor Info.plist and ignore the environment variable.
@@ -28,10 +28,10 @@ enum Edition: String, CaseIterable {
         ["https://\(productionHost)"]
     }
 
-    /// Edition tag shown in Settings > About: omitted for international builds, displayed for CN builds.
+    /// Edition tag shown in Settings > About: omitted for international builds, displayed as APAC for `cn` builds.
     var displayName: String? {
         switch self {
-        case .cn: return L("edition.cn_label")
+        case .cn: return L("edition.apac_label")
         case .intl: return nil
         }
     }
@@ -48,7 +48,7 @@ enum InternalDraft {
     }
 }
 
-/// Public Privacy Policy, Terms of Service, and optional support links for the international Beta edition; hidden on CN builds and custom servers.
+/// Public Privacy Policy, Terms of Service, and optional support links for official production editions; hidden on custom servers.
 /// Settings currently displays only Privacy Policy and Terms (`supportEmail` remains nil); set `supportEmail` later to expose a `mailto:` link.
 enum LegalLinks {
     static let supportEmail: String? = nil
@@ -56,21 +56,19 @@ enum LegalLinks {
     static func privacyPolicy(for edition: Edition = Edition.current, isProduction: Bool = true) -> URL? {
         guard isProduction else { return nil }
         switch edition {
-        case .cn: return nil
-        case .intl: return URL(string: "https://lab.cybopal.com/products/paulibot/privacy")!
+        case .cn, .intl: return URL(string: "https://lab.cybopal.com/paulibot/privacy")!
         }
     }
 
     static func termsOfService(for edition: Edition = Edition.current, isProduction: Bool = true) -> URL? {
         guard isProduction else { return nil }
         switch edition {
-        case .cn: return nil
-        case .intl: return URL(string: "https://lab.cybopal.com/products/paulibot/terms")!
+        case .cn, .intl: return URL(string: "https://lab.cybopal.com/paulibot/terms")!
         }
     }
 
     static func supportURL(for edition: Edition = Edition.current, isProduction: Bool = true) -> URL? {
-        guard isProduction, edition == .intl,
+        guard isProduction,
               let email = supportEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
               !email.isEmpty else { return nil }
         return URL(string: "mailto:\(email)")

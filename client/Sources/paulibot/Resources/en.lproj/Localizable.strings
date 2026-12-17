@@ -140,7 +140,7 @@
 "companion.menu.hide_character" = "Hide character (bring it back from the menu bar)";
 "companion.settings.window_title" = "Settings · PauliBot";
 
-"edition.cn_label" = "CN edition";
+"edition.apac_label" = "APAC";
 
 "hud.action.done_continue" = "Done, continue";
 "hud.detail.terminal_hint" = "Type a task in the terminal. Press ⌥X to stop at any time.";

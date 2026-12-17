@@ -232,6 +232,15 @@ enum SelfCheck {
         expect(Edition.resolve(info: ["PauliBotEdition": "cn"], env: ["PAULIBOT_EDITION": "intl"]) == .cn, "packaged bundle uses Info.plist edition over env var")
         expect(Edition.resolve(info: nil, env: ["PAULIBOT_EDITION": "cn"]) == .cn && Edition.resolve(info: [:], env: [:]) == .intl && Edition.resolve(info: ["PauliBotEdition": "x"], env: [:]) == .intl,
                "unbundled binary falls back from PAULIBOT_EDITION to intl")
+        do {
+            let savedLang = UILanguage.current
+            defer { UILanguage.current = savedLang }
+            for lang in [UILanguage.en, .zh] {
+                UILanguage.current = lang
+                expect(Edition.cn.displayName == "APAC" && !(Edition.cn.displayName?.contains("CN") ?? true) && Edition.intl.displayName == nil,
+                       "edition displayName shows APAC without CN for cn edition and nil for intl (\(lang))")
+            }
+        }
         for (host, ok) in [("192.168.1.20", true), ("127.0.0.1", true), ("localhost", true), ("[::1]", true), ("[fe80::1]", true), ("256.1.1.1", false), ("1.2.3", false),
                            ("1.2.3.4.5", false), ("demo.example", false), ("pauli-bot.cybopal.net", false), ("[abc]", false), ("", false), ("1.2.3.4:80", false)] {
             expect(ServerConfig.isAddressLiteral(host) == ok, "address literal validation accepts only IP literals and localhost: \(host)")
@@ -464,11 +473,15 @@ enum SelfCheck {
         expect(!MenuFocus.shouldBorrow(appActive: false, frontmostPid: 100, ownPid: 100), "does not borrow when own PID is already frontmost")
         expect(!MenuFocus.shouldBorrow(appActive: false, frontmostPid: nil, ownPid: 100), "does not borrow when frontmost app is unknown")
 
-        // Public privacy policy and terms links: shown only for intl edition connected to official production, never for cn or custom servers.
-        expect(LegalLinks.privacyPolicy(for: .cn, isProduction: true) == nil && LegalLinks.termsOfService(for: .cn, isProduction: true) == nil && LegalLinks.supportURL(for: .cn, isProduction: true) == nil, "cn edition hides international legal and support links")
-        expect(LegalLinks.privacyPolicy(for: .intl, isProduction: false) == nil && LegalLinks.termsOfService(for: .intl, isProduction: false) == nil && LegalLinks.supportURL(for: .intl, isProduction: false) == nil, "custom server hides official legal and support links")
-        expect(LegalLinks.privacyPolicy(for: .intl, isProduction: true)?.absoluteString == "https://lab.cybopal.com/products/paulibot/privacy"
-               && LegalLinks.termsOfService(for: .intl, isProduction: true)?.absoluteString == "https://lab.cybopal.com/products/paulibot/terms", "intl production legal links point to official HTTPS URLs")
+        // Public privacy policy and terms links: shown for official production builds (APAC and intl), hidden on custom servers.
+        expect(LegalLinks.privacyPolicy(for: .cn, isProduction: true)?.absoluteString == "https://lab.cybopal.com/paulibot/privacy"
+               && LegalLinks.termsOfService(for: .cn, isProduction: true)?.absoluteString == "https://lab.cybopal.com/paulibot/terms"
+               && LegalLinks.supportURL(for: .cn, isProduction: true) == nil, "APAC production legal links point to official HTTPS URLs")
+        expect(LegalLinks.privacyPolicy(for: .cn, isProduction: false) == nil && LegalLinks.termsOfService(for: .cn, isProduction: false) == nil && LegalLinks.supportURL(for: .cn, isProduction: false) == nil
+               && LegalLinks.privacyPolicy(for: .intl, isProduction: false) == nil && LegalLinks.termsOfService(for: .intl, isProduction: false) == nil && LegalLinks.supportURL(for: .intl, isProduction: false) == nil,
+               "custom server hides official legal and support links")
+        expect(LegalLinks.privacyPolicy(for: .intl, isProduction: true)?.absoluteString == "https://lab.cybopal.com/paulibot/privacy"
+               && LegalLinks.termsOfService(for: .intl, isProduction: true)?.absoluteString == "https://lab.cybopal.com/paulibot/terms", "intl production legal links point to official HTTPS URLs")
         expect(!InternalDraft.resolve(info: nil) && !InternalDraft.resolve(info: [:])
                && !InternalDraft.resolve(info: ["PauliBotInternalDraft": false])
                && !InternalDraft.resolve(info: ["PauliBotInternalDraft": "true"]), "missing or non-boolean true PauliBotInternalDraft is not internal draft")

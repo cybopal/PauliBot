@@ -140,7 +140,7 @@
 "companion.menu.hide_character" = "隐藏 IP（菜单栏里能再叫出来）";
 "companion.settings.window_title" = "设置 · PauliBot";
 
-"edition.cn_label" = "CN版";
+"edition.apac_label" = "APAC";
 
 "hud.action.done_continue" = "我弄好了，继续";
 "hud.detail.terminal_hint" = "在终端里输入任务。随时按 ⌥X 停止。";

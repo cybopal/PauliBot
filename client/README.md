@@ -43,7 +43,7 @@ Run the commands below from the repository root:
 bin/build-app
 ```
 
-By default, `bin/build-app` produces a **`customPackaged`** bundle (`dist/PauliBot Custom.app`, bundle ID `com.cybopal.paulibot.custom`, config directory `~/.paulibot-custom`) targeting the international edition (`--edition intl`; pass `--edition cn` for the CN edition).
+By default, `bin/build-app` produces a **`customPackaged`** bundle (`dist/PauliBot Custom.app`, bundle ID `com.cybopal.paulibot.custom`, config directory `~/.paulibot-custom`) targeting the international edition (`--edition intl`; pass `--edition cn` for the APAC edition).
 
 PauliBot strictly isolates three compile-time build modes (see [SECURITY.md](../SECURITY.md) for the full threat model and signing guidance):
 
@@ -57,7 +57,7 @@ PauliBot strictly isolates three compile-time build modes (see [SECURITY.md](../
 
 ## Connecting to a Server
 
-- **Official Cloud (Private Beta):** **[Apply for the Private Beta](https://lab.cybopal.com/products/paulibot/apply)** to get a hosted account. Official builds connect to `pauli-bot.cybopal.bot` (`intl`, default) or `pauli-bot.cybopal.net` (`cn`) over HTTPS/WSS using OAuth 2.0 / OIDC account sign-in.
+- **Official Cloud (Private Beta):** **[Apply for the Private Beta](https://lab.cybopal.com/paulibot/apply)** to get a hosted account. Official builds connect to `pauli-bot.cybopal.bot` (`intl`, default) or `pauli-bot.cybopal.net` (`cn`) over HTTPS/WSS using OAuth 2.0 / OIDC account sign-in.
 - **Custom / Self-Hosted Server:** In `customPackaged` or `devLocalControl` builds, open **Settings › Server** and enter your server's domain or IP, port, TLS setting, and authentication mode (account login or static access token).
   - In packaged builds (`officialLocked` and `customPackaged`), non-loopback account sign-in unconditionally enforces **HTTPS/TLS** and strict same-origin `/v1/auth-config`. Only `devLocalControl` allows opting into non-loopback plaintext HTTP account sign-in via `PAULIBOT_ALLOW_INSECURE_DEV_HTTP=1` for local development/testing (see [SECURITY.md](../SECURITY.md)).
   - Connecting to any non-official server displays a persistent non-official indicator and requires an explicit per-launch in-memory confirmation in the panel before connecting or transmitting credentials.

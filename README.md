@@ -6,7 +6,7 @@
 
 **PauliBot lets you control your Mac by voice, much like [OpenAI Skydive](https://openai.com/index/meet-skydive/). It reads interface text and controls first and uses screenshots only when needed to reduce visual token usage.**
 
-[![Apply for Private Beta](https://img.shields.io/badge/Private%20Beta-Apply%20Now-7856a1?style=for-the-badge)](https://lab.cybopal.com/products/paulibot/apply)
+[![Apply for Private Beta](https://img.shields.io/badge/Private%20Beta-Apply%20Now-7856a1?style=for-the-badge)](https://lab.cybopal.com/paulibot/apply)
 [![CyboPal Lab](https://img.shields.io/badge/CyboPal%20Lab-lab.cybopal.com-183047?style=for-the-badge)](https://lab.cybopal.com/)
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-2563eb?logo=apple&logoColor=white)](client/README.md#requirements)
@@ -29,7 +29,7 @@ We are open-sourcing PauliBot **progressively**:
 - **Open-Sourced Today:** The native pure-Swift **macOS client** ([`client/`](client/README.md), zero Node.js or Python runtime dependencies on the user's Mac), the public `/v1/connect` and `/v1/asr` wire protocols ([`protocol/`](protocol/README.md)), the standalone packaging & signing toolchain (`bin/build-app`), and zero-dependency client tests (`tests/`).
 - **Progressive Rollout:** Full-duplex omni-modal interaction, multi-platform & Robot Use support (**Windows**, **Linux**, **Robot Use**), **PauliBot Agent (Community Edition)**, and an open **Benchmark** in a separate repository — tracked in the [Open-Source Roadmap](#open-source-roadmap).
 
-> Want to try PauliBot right away? **[Apply for the Private Beta →](https://lab.cybopal.com/products/paulibot/apply)**  
+> Want to try PauliBot right away? **[Apply for the Private Beta →](https://lab.cybopal.com/paulibot/apply)**  
 > Explore more research and products at **[CyboPal Lab →](https://lab.cybopal.com/)**
 
 ---
@@ -113,7 +113,7 @@ PauliBot is architected around a decoupled **Live Interaction + Async Execution*
 
 ### Try PauliBot (Hosted Private Beta)
 
-- **[Apply for the Private Beta](https://lab.cybopal.com/products/paulibot/apply)** — signed & notarized macOS 14+ installers for Apple Silicon (`arm64`) and Intel (`x64`).
+- **[Apply for the Private Beta](https://lab.cybopal.com/paulibot/apply)** — signed & notarized macOS 14+ installers for Apple Silicon (`arm64`) and Intel (`x64`).
 
 ### Build the macOS Client from Source
 
@@ -153,9 +153,9 @@ PauliBot is rolling out progressively toward the full architecture above. The ch
 PauliBot is built by **[CyboPal Lab](https://lab.cybopal.com/)**. Visit our homepage to follow our latest projects, research updates, and product launches:
 
 - **CyboPal Lab:** <https://lab.cybopal.com/>
-- **PauliBot Private Beta Application:** <https://lab.cybopal.com/products/paulibot/apply>
-- **Privacy Policy:** <https://lab.cybopal.com/products/paulibot/privacy>
-- **Terms of Service:** <https://lab.cybopal.com/products/paulibot/terms>
+- **PauliBot Private Beta Application:** <https://lab.cybopal.com/paulibot/apply>
+- **Privacy Policy:** <https://lab.cybopal.com/paulibot/privacy>
+- **Terms of Service:** <https://lab.cybopal.com/paulibot/terms>
 - **Contact:** `lab@cybopal.com`
 
 ## Contributing & Security

@@ -6,7 +6,7 @@
 
 **PauliBot 提供与 [OpenAI Skydive](https://openai.com/index/meet-skydive/) 类似的 Mac 语音操作体验，优先读取界面文字和控件信息，按需使用截图，减少视觉 token 消耗。**
 
-[![申请 Private Beta 内测](https://img.shields.io/badge/Private%20Beta-%E7%AB%8B%E5%8D%B3%E7%94%B3%E8%AF%B7-7856a1?style=for-the-badge)](https://lab.cybopal.com/products/paulibot/apply)
+[![申请 Private Beta 内测](https://img.shields.io/badge/Private%20Beta-%E7%AB%8B%E5%8D%B3%E7%94%B3%E8%AF%B7-7856a1?style=for-the-badge)](https://lab.cybopal.com/paulibot/apply)
 [![CyboPal Lab](https://img.shields.io/badge/CyboPal%20Lab-lab.cybopal.com-183047?style=for-the-badge)](https://lab.cybopal.com/)
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-2563eb?logo=apple&logoColor=white)](client/README.zh-CN.md#环境要求)
@@ -29,7 +29,7 @@
 - **当前已开源：** 原生纯 Swift **macOS 客户端**（[`client/`](client/README.zh-CN.md)，用户 Mac 上无需额外安装 Node.js 或 Python 运行时）、公开 `/v1/connect` 与 `/v1/asr` 端云通信协议（[`protocol/`](protocol/README.zh-CN.md)）、独立打包与签名脚本（`bin/build-app`）以及零第三方依赖的客户端独立测试（`tests/`）。
 - **渐进演进：** 全双工全模态实时交互、多平台与具身适配（**Windows**、**Linux**、**Robot Use**）、**PauliBot Agent（社区版）**，以及通过独立仓库开源的评测 **Benchmark**，统一见 [开源 Roadmap](#开源-roadmap)。
 
-> 想直接体验 PauliBot？**[点击申请 Private Beta 内测 →](https://lab.cybopal.com/products/paulibot/apply)**  
+> 想直接体验 PauliBot？**[点击申请 Private Beta 内测 →](https://lab.cybopal.com/paulibot/apply)**  
 > 了解更多研究动态与产品，欢迎访问 **[CyboPal Lab 官网 →](https://lab.cybopal.com/)**
 
 ---
@@ -113,7 +113,7 @@ PauliBot 采用**实时交互与异步执行解耦**的完整系统设计：上�
 
 ### 体验 PauliBot（托管 Private Beta）
 
-- **[前往申请 Private Beta 内测](https://lab.cybopal.com/products/paulibot/apply)** — 提供 Apple Developer ID 正式签名与公证的 macOS 14+ 安装包（支持 Apple 芯片 `arm64` 与 Intel `x64`）。
+- **[前往申请 Private Beta 内测](https://lab.cybopal.com/paulibot/apply)** — 提供 Apple Developer ID 正式签名与公证的 macOS 14+ 安装包（支持 Apple 芯片 `arm64` 与 Intel `x64`）。
 
 ### 从源码编译 macOS 客户端
 
@@ -153,9 +153,9 @@ PauliBot 正按阶段逐步向上述完整架构演进。当前已开源能力�
 PauliBot 由 **[CyboPal Lab](https://lab.cybopal.com/)** 研发与维护。欢迎访问官网，持续关注最新项目、技术研究与产品发布：
 
 - **CyboPal Lab 官网：** <https://lab.cybopal.com/>
-- **PauliBot Private Beta 申请页：** <https://lab.cybopal.com/products/paulibot/apply>
-- **隐私政策（Privacy Policy）：** <https://lab.cybopal.com/products/paulibot/privacy>
-- **服务条款（Terms of Service）：** <https://lab.cybopal.com/products/paulibot/terms>
+- **PauliBot Private Beta 申请页：** <https://lab.cybopal.com/paulibot/apply>
+- **隐私政策（Privacy Policy）：** <https://lab.cybopal.com/paulibot/privacy>
+- **服务条款（Terms of Service）：** <https://lab.cybopal.com/paulibot/terms>
 - **联系邮箱：** `lab@cybopal.com`
 
 ## 贡献与安全

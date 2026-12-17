@@ -101,7 +101,7 @@ while [ $# -gt 0 ]; do
 done
 
 case $EDITION in
-  cn) EDITION_NAME="CN"; EDITION_SUFFIX="-CN" ;;
+  cn) EDITION_NAME="APAC"; EDITION_SUFFIX="-apac" ;;
   intl) EDITION_NAME=""; EDITION_SUFFIX="" ;;
   *) echo "Unknown edition: $EDITION (--edition must be cn or intl)" >&2; exit 2 ;;
 esac
@@ -469,10 +469,12 @@ json_field() {
 
 write_notary_status() {
   local out="$1" sub_id="$2" notary_status="$3" stapled="$4" artifact="$5" kind="$6"
+  shift 6
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$out" "$sub_id" "$notary_status" "$stapled" "$artifact" "$kind" "$NOTARY_TIMEOUT" <<'PY'
+    python3 - "$out" "$sub_id" "$notary_status" "$stapled" "$artifact" "$kind" "$NOTARY_TIMEOUT" "$@" <<'PY'
 import datetime, json, sys
 out, sub_id, notary_status, stapled, artifact, kind, timeout = sys.argv[1:8]
+expanded = sys.argv[8:]
 data = {
     "submission_id": sub_id or None,
     "status": notary_status,
@@ -482,14 +484,16 @@ data = {
     "timeout": timeout,
     "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
 }
+if expanded:
+    data["expanded_artifacts"] = expanded
 with open(out, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PY
   else
-    node - "$out" "$sub_id" "$notary_status" "$stapled" "$artifact" "$kind" "$NOTARY_TIMEOUT" <<'NODE'
+    node - "$out" "$sub_id" "$notary_status" "$stapled" "$artifact" "$kind" "$NOTARY_TIMEOUT" "$@" <<'NODE'
 const fs = require("node:fs");
-const [out, subId, notaryStatus, stapled, artifact, kind, timeout] = process.argv.slice(2);
+const [out, subId, notaryStatus, stapled, artifact, kind, timeout, ...expanded] = process.argv.slice(2);
 const data = {
   submission_id: subId || null,
   status: notaryStatus,
@@ -498,6 +502,7 @@ const data = {
   artifact_path: artifact,
   timeout,
   updated_at: new Date().toISOString(),
+  ...(expanded.length ? { expanded_artifacts: expanded } : {}),
 };
 fs.writeFileSync(out, JSON.stringify(data, null, 2) + "\n", "utf8");
 NODE
@@ -584,7 +589,7 @@ notarize_and_staple_app() {
 }
 
 notarize_and_staple_dmg() {
-  local dmg_path="$1" label="$2"
+  local dmg_path="$1" label="$2" defer_status="${3:-0}"
   local rc=0
   notarize_submit_wait "$dmg_path" "${label}-dmg" "$dmg_path" "dmg" || rc=$?
   if [ $rc -eq 75 ]; then
@@ -598,9 +603,33 @@ notarize_and_staple_dmg() {
   xcrun stapler staple "$dmg_path" >&2
   xcrun stapler validate "$dmg_path" >&2
   spctl --assess --type open --context context:primary-signature -vv "$dmg_path" >&2
-  local sub_id
-  sub_id=$(tr -d '[:space:]' < "$NOTARY_DIR/notarization-${label}-dmg-submission-id.txt")
-  write_notary_status "$NOTARY_DIR/notarization-${label}-dmg-status.json" "$sub_id" "Accepted" "true" "$dmg_path" "dmg"
+  if [ "$defer_status" != "1" ]; then
+    local sub_id
+    sub_id=$(tr -d '[:space:]' < "$NOTARY_DIR/notarization-${label}-dmg-submission-id.txt")
+    write_notary_status "$NOTARY_DIR/notarization-${label}-dmg-status.json" "$sub_id" "Accepted" "true" "$dmg_path" "dmg"
+  fi
+}
+
+expand_official_intl_dmg() {
+  local src="$1" eu_out="$2" na_out="$3" notary_label="$4"
+  cp -f "$src" "${eu_out}.tmp"
+  mv -f "${eu_out}.tmp" "$eu_out"
+  cp -f "$src" "${na_out}.tmp"
+  mv -f "${na_out}.tmp" "$na_out"
+  if [ -n "$SIGN_ID" ]; then
+    codesign --verify --verbose=2 "$eu_out" >&2
+    codesign --verify --verbose=2 "$na_out" >&2
+  fi
+  if [ $NOTARIZE -eq 1 ]; then
+    xcrun stapler validate "$eu_out" >&2
+    spctl --assess --type open --context context:primary-signature -vv "$eu_out" >&2
+    xcrun stapler validate "$na_out" >&2
+    spctl --assess --type open --context context:primary-signature -vv "$na_out" >&2
+    local sub_id
+    sub_id=$(tr -d '[:space:]' < "$NOTARY_DIR/notarization-${notary_label}-dmg-submission-id.txt")
+    write_notary_status "$NOTARY_DIR/notarization-${notary_label}-dmg-status.json" "$sub_id" "Accepted" "true" "$src" "dmg" "$eu_out" "$na_out"
+  fi
+  rm -f "$src"
 }
 
 # ---------- Single-build lock ----------
@@ -620,20 +649,28 @@ trap 'exit 130' INT TERM HUP
 
 # ---------- Compile Swift client ----------
 # Keep release-only flags out of the developer binary used by the standalone tests.
-SCRATCH=(--scratch-path "${PAULIBOT_SCRATCH:-$CACHE/swiftpm-$BUILD_MODE}")
+# Use distinct scratch paths per architecture so toolchains whose `--show-bin-path` omits the arch
+# triple (e.g., Xcode 27 / SwiftPM shared Products/Release) never overwrite the cross-arch binary.
+SCRATCH_BASE="${PAULIBOT_SCRATCH:-$CACHE/swiftpm-$BUILD_MODE}"
+SCRATCH=(--scratch-path "$SCRATCH_BASE")
 NATIVE=$(uname -m)
 case $NATIVE in
   arm64) OTHER=x86_64 ;;
   x86_64) OTHER=arm64 ;;
   *) echo "Unsupported CPU architecture: $NATIVE" >&2; exit 1 ;;
 esac
+OTHER_SCRATCH=(--scratch-path "${SCRATCH_BASE}-${OTHER}")
 
 OTHER_BIN=""
 if [ $DMG -eq 1 ]; then
   echo "Building client ($OTHER, for cross-architecture DMG)…" >&2
-  (cd "$CLIENT_DIR" && swift build -c release --arch $OTHER "${RELEASE_FLAGS[@]}" "${SCRATCH[@]}" >&2)
-  OTHER_BIN="$(cd "$CLIENT_DIR" && swift build -c release --arch $OTHER "${RELEASE_FLAGS[@]}" "${SCRATCH[@]}" --show-bin-path)/paulibot"
-  [ -x "$OTHER_BIN" ] || { echo "Built binary missing: $OTHER_BIN" >&2; exit 1; }
+  (cd "$CLIENT_DIR" && swift build -c release --arch $OTHER "${RELEASE_FLAGS[@]}" "${OTHER_SCRATCH[@]}" >&2)
+  OTHER_BUILT="$(cd "$CLIENT_DIR" && swift build -c release --arch $OTHER "${RELEASE_FLAGS[@]}" "${OTHER_SCRATCH[@]}" --show-bin-path)/paulibot"
+  [ -x "$OTHER_BUILT" ] || { echo "Built binary missing: $OTHER_BUILT" >&2; exit 1; }
+  mkdir -p "$CACHE/bin-$BUILD_MODE-$OTHER"
+  OTHER_BIN="$CACHE/bin-$BUILD_MODE-$OTHER/paulibot"
+  cp -f "$OTHER_BUILT" "$OTHER_BIN"
+  chmod +x "$OTHER_BIN"
 fi
 echo "Building client…" >&2
 (cd "$CLIENT_DIR" && swift build -c release "${RELEASE_FLAGS[@]}" "${SCRATCH[@]}" >&2)
@@ -829,7 +866,13 @@ if [ $DMG -eq 1 ]; then
   for arch in $NATIVE $OTHER; do
     label=$arch
     [ $arch = x86_64 ] && label=x64
-    out="$DIR/dist/$DMG_BASE-$VERSION$EDITION_SUFFIX$FLAVOR_SUFFIX$DRAFT_SUFFIX-$label.dmg"
+    expand_intl=0
+    if [ "$BUILD_MODE" = "officialLocked" ] && [ "$EDITION" = "intl" ]; then
+      expand_intl=1
+      out="$DIR/dist/$DMG_BASE-$VERSION-intl$DRAFT_SUFFIX-$label.dmg"
+    else
+      out="$DIR/dist/$DMG_BASE-$VERSION$EDITION_SUFFIX$FLAVOR_SUFFIX$DRAFT_SUFFIX-$label.dmg"
+    fi
     rm -rf "$DMGSTAGE"
     mkdir -p "$DMGSTAGE"
     ditto "$APP" "$DMGSTAGE/$NAME.app"
@@ -868,17 +911,25 @@ if [ $DMG -eq 1 ]; then
     [ "$(lipo -archs "$DMGSTAGE/$NAME.app/Contents/MacOS/paulibot")" = "$arch" ] || { echo "✗ Binary in $label DMG does not match architecture $arch." >&2; rm -rf "$DMGSTAGE"; exit 1; }
     ln -s /Applications "$DMGSTAGE/Applications"
     rm -f "$out"
-    hdiutil create -quiet -volname "$NAME${EDITION_NAME:+ $EDITION_NAME}${INTERNAL_DRAFT_VOL:+ $INTERNAL_DRAFT_VOL}" -srcfolder "$DMGSTAGE" -fs HFS+ -format UDZO -ov "$out" >&2
+    hdiutil create -quiet -volname "$NAME${INTERNAL_DRAFT_VOL:+ $INTERNAL_DRAFT_VOL}" -srcfolder "$DMGSTAGE" -fs HFS+ -format UDZO -ov "$out" >&2
     rm -rf "$DMGSTAGE"
     sign_dmg "$out"
     if [ $NOTARIZE -eq 1 ]; then
       rc=0
-      notarize_and_staple_dmg "$out" "${EDITION}${FLAVOR_SUFFIX}-${label}" || rc=$?
+      notarize_and_staple_dmg "$out" "${EDITION}${FLAVOR_SUFFIX}-${label}" "$expand_intl" || rc=$?
       if [ $rc -ne 0 ]; then
         exit $rc
       fi
     fi
-    echo "DMG ($BUILD_LABEL, $label): $out" >&2
+    if [ $expand_intl -eq 1 ]; then
+      eu_out="$DIR/dist/$DMG_BASE-$VERSION-eu$DRAFT_SUFFIX-$label.dmg"
+      na_out="$DIR/dist/$DMG_BASE-$VERSION-na$DRAFT_SUFFIX-$label.dmg"
+      expand_official_intl_dmg "$out" "$eu_out" "$na_out" "${EDITION}${FLAVOR_SUFFIX}-${label}"
+      echo "DMG ($BUILD_LABEL, eu, $label): $eu_out" >&2
+      echo "DMG ($BUILD_LABEL, na, $label): $na_out" >&2
+    else
+      echo "DMG ($BUILD_LABEL, $label): $out" >&2
+    fi
   done
 fi
 
