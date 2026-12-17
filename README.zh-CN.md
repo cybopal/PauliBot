@@ -34,6 +34,22 @@
 
 ---
 
+## MacArena 任务实录对比
+
+**Skydive**（左）和 **PauliBot**（右）在同一台 Mac 上执行相同的英文指令。两侧从提交指令时开始原速同步播放，保留全部等待时间。点击预览可观看高清原片。
+
+| 任务 | ▶&nbsp;点&nbsp;击&nbsp;观&nbsp;看&nbsp;原&nbsp;片 | Skydive | PauliBot |
+|---|:---:|---:|---:|
+| `#44` 移动「买牛奶」提醒 | [<img src="assets/macarena/44.webp" width="480" alt="播放 MacArena 第 44 题对比视频">](https://lab.cybopal.com/play/macarena-44) | 11.23 s | 13.45 s |
+| `#40` 启动会改期 | [<img src="assets/macarena/40.webp" width="480" alt="播放 MacArena 第 40 题对比视频">](https://lab.cybopal.com/play/macarena-40) | 28.93 s | 17.76 s |
+| `#49` 将网页保存为 PDF | [<img src="assets/macarena/49.webp" width="480" alt="播放 MacArena 第 49 题对比视频">](https://lab.cybopal.com/play/macarena-49) | 12.46 s | 7.71 s |
+| `#22` 将 Obsidian 切换到浅色模式 | [<img src="assets/macarena/22.webp" width="480" alt="播放 MacArena 第 22 题对比视频">](https://lab.cybopal.com/play/macarena-22) | 6.89 s | 16.21 s |
+| `#25` 在备忘录中保存蛋糕食谱 | [<img src="assets/macarena/25.webp" width="480" alt="播放 MacArena 第 25 题对比视频">](https://lab.cybopal.com/play/macarena-25) | 10.96 s | 16.98 s |
+
+表中耗时从提交指令算到任务完成，仅代表这五组精选实录。保存 PDF 一项选取了 PauliBot 七次录制中最快的一次。[查看原始指令和结果核验记录](https://lab.cybopal.com/paulibot#macarena)。
+
+---
+
 ## 核心功能（macOS 客户端）
 
 - **轻量非侵入桌面伴侣（Pauli）**
