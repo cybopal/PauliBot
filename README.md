@@ -34,22 +34,6 @@ We are open-sourcing PauliBot **progressively**:
 
 ---
 
-## Side-by-side runs on MacArena
-
-**Skydive** (left) and **PauliBot** (right) follow the same English prompt on the same Mac. Each pair starts at prompt submission and plays at **1×** with all waits intact. Select a preview to watch the full-resolution recording.
-
-| Task | Side‑by‑side&nbsp;comparison | Skydive | PauliBot |
-|---|:---:|---:|---:|
-| `#44` Move a shopping reminder | [<img src="assets/macarena/44.webp" width="480" alt="Watch MacArena #44">](https://lab.cybopal.com/play/macarena-44) | 11.23 s | 13.45 s |
-| `#40` Reschedule a kickoff meeting | [<img src="assets/macarena/40.webp" width="480" alt="Watch MacArena #40">](https://lab.cybopal.com/play/macarena-40) | 28.93 s | 17.76 s |
-| `#49` Save a webpage as a PDF | [<img src="assets/macarena/49.webp" width="480" alt="Watch MacArena #49">](https://lab.cybopal.com/play/macarena-49) | 12.46 s | 7.71 s |
-| `#22` Switch Obsidian to light mode | [<img src="assets/macarena/22.webp" width="480" alt="Watch MacArena #22">](https://lab.cybopal.com/play/macarena-22) | 6.89 s | 16.21 s |
-| `#25` Save a chocolate cake recipe in Notes | [<img src="assets/macarena/25.webp" width="480" alt="Watch MacArena #25">](https://lab.cybopal.com/play/macarena-25) | 10.96 s | 16.98 s |
-
-The table shows end-to-end times for five selected runs. The PDF clip shows PauliBot’s fastest of seven attempts. [See the prompts and verification notes](https://lab.cybopal.com/paulibot#macarena).
-
----
-
 ## Key Features (macOS Client)
 
 - **Non-Intrusive Floating Companion (Pauli)**
@@ -65,6 +49,32 @@ The table shows end-to-end times for five selected runs. The PDF clip shows Paul
   - Supports human-in-the-loop confirmation and handoff dialogs for sensitive actions (such as payments, logins, CAPTCHAs, permanent deletions, and system security settings).
   - **Stop tasks anytime:** press the global stop shortcut (default `⌥X`), click the red **Stop** button, or right-click Pauli to send an `abort` control signal to the server (and discard any active voice recording).
   - Strictly isolates three compile-time build modes (`customPackaged`, `officialLocked`, and `devLocalControl`) to protect credentials and macOS permissions (see [SECURITY.md](SECURITY.md)).
+
+---
+
+## Side-by-side runs on MacArena
+
+**Skydive** (left) and **PauliBot** (right) follow the same English prompt on the same Mac. Each pair starts at prompt submission and plays at **1×** with all waits intact. Select a preview to watch the full-resolution recording.
+
+| Task | Side‑by‑side&nbsp;comparison | Skydive | PauliBot |
+|---|:---:|---:|---:|
+| `#40` Reschedule a kickoff meeting | [<img src="assets/macarena/40.webp" width="480" alt="Watch MacArena #40">](https://lab.cybopal.com/play/macarena-40) | 28.93 s | **17.76 s** |
+| `#44` Move a shopping reminder | [<img src="assets/macarena/44.webp" width="480" alt="Watch MacArena #44">](https://lab.cybopal.com/play/macarena-44) | **11.23 s** | 13.45 s |
+
+<details>
+<summary>Show 3 more comparisons</summary>
+
+| Task | Side‑by‑side&nbsp;comparison | Skydive | PauliBot |
+|---|:---:|---:|---:|
+| `#49` Save a webpage as a PDF | [<img src="assets/macarena/49.webp" width="480" alt="Watch MacArena #49">](https://lab.cybopal.com/play/macarena-49) | 12.46 s | **7.71 s** |
+| `#22` Switch Obsidian to light mode | [<img src="assets/macarena/22.webp" width="480" alt="Watch MacArena #22">](https://lab.cybopal.com/play/macarena-22) | **6.89 s** | 16.21 s |
+| `#25` Save a chocolate cake recipe in Notes | [<img src="assets/macarena/25.webp" width="480" alt="Watch MacArena #25">](https://lab.cybopal.com/play/macarena-25) | **10.96 s** | 16.98 s |
+
+The PDF clip shows PauliBot’s fastest of seven attempts.
+
+</details>
+
+Timings cover only these five selected runs and measure elapsed time from prompt submission to task completion. [See the prompts and verification notes](https://lab.cybopal.com/paulibot#macarena).
 
 ---
 
